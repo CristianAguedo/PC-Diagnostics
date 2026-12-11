@@ -2191,7 +2191,7 @@ try {
   .ai-row textarea { min-height:110px; resize:vertical; line-height:1.5; }
   .ai-actions { display:flex; flex-wrap:wrap; gap:8px; }
   .ai-status { font-size:12px; color:var(--muted); padding:10px 12px; background:var(--bg2); border:1px solid var(--border); border-radius:10px; white-space:pre-wrap; }
-  .ai-response { background:var(--bg2); border:1px solid var(--border); border-radius:12px; padding:20px 22px; min-height:300px; height:calc(100vh - 260px); max-height:calc(100vh - 220px); overflow:auto; font-size:14.5px; line-height:1.75; }
+  .ai-response { background:var(--bg2); border:1px solid var(--border); border-radius:12px; padding:20px 22px; overflow:auto; font-size:14.5px; line-height:1.75; }
   .ai-response h1,.ai-response h2,.ai-response h3,.ai-response h4 { margin:18px 0 8px; color:var(--text); line-height:1.3; }
   .ai-response h1 { font-size:22px; } .ai-response h2 { font-size:19px; } .ai-response h3 { font-size:16.5px; } .ai-response h4 { font-size:15px; }
   .ai-response h1:first-child,.ai-response h2:first-child,.ai-response h3:first-child { margin-top:0; }
