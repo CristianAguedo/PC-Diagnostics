@@ -72,6 +72,7 @@ try {
         [pscustomobject]@{ Id='programs';    Name='Inventario de programas';               Area='Sistema';      Enabled=$true;  Time='medio'  }
         [pscustomobject]@{ Id='events';      Name='Eventos criticos y reinicio pendiente'; Area='Estabilidad';  Enabled=$true;  Time='medio'  }
         [pscustomobject]@{ Id='persistence'; Name='Tareas programadas, shares y hosts';    Area='Seguridad';    Enabled=$true;  Time='medio'  }
+        [pscustomobject]@{ Id='deep';        Name='Diagnostico profundo (SFC/DISM) [LENTO]'; Area='Sistema';    Enabled=$false; Time='lento'  }
     )
     # ---------------------------
     # Utilidades generales
@@ -321,9 +322,15 @@ try {
     # TUI ligera (opcional) + fallback clasico
     # ---------------------------
     $script:Tui = [pscustomobject]@{
-        Supported = $false
-        Active    = $false
-        LastError = ''
+        Supported          = $false
+        Active             = $false
+        LastError          = ''
+        MouseApiReady      = $false
+        MouseApiTried      = $false
+        MouseApiError      = ''
+        MouseEnabled       = $false
+        MouseDepth         = 0
+        OriginalConsoleMode = $null
     }
 
     function Test-TuiSupported {
@@ -413,70 +420,291 @@ try {
         }
     }
 
+    function Ensure-TuiMouseProp([string]$Name, $Value) {
+        try {
+            if ($null -eq $script:Tui) { return }
+            if ($null -eq $script:Tui.PSObject.Properties[$Name]) {
+                Add-Member -InputObject $script:Tui -NotePropertyName $Name -NotePropertyValue $Value -Force
+            }
+        } catch { }
+    }
+
+    function Ensure-TuiMouseApi {
+        Ensure-TuiMouseProp 'MouseApiReady' $false
+        Ensure-TuiMouseProp 'MouseApiTried' $false
+        Ensure-TuiMouseProp 'MouseApiError' ''
+        Ensure-TuiMouseProp 'MouseEnabled' $false
+        Ensure-TuiMouseProp 'OriginalConsoleMode' $null
+        if ($script:Tui.MouseApiReady) { return $true }
+        if ($script:Tui.MouseApiTried) { return [bool]$script:Tui.MouseApiReady }
+        $script:Tui.MouseApiTried = $true
+        try {
+            if (-not ("PCDConsoleInput" -as [type])) {
+                $src = @"
+using System;
+using System.Runtime.InteropServices;
+public static class PCDConsoleInput {
+  const int STD_INPUT_HANDLE = -10;
+  const uint ENABLE_MOUSE_INPUT = 0x0010;
+  const uint ENABLE_QUICK_EDIT_MODE = 0x0040;
+  const uint ENABLE_EXTENDED_FLAGS = 0x0080;
+  const ushort KEY_EVENT = 0x0001;
+  const ushort MOUSE_EVENT = 0x0002;
+  [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr GetStdHandle(int nStdHandle);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool ReadConsoleInput(IntPtr hConsoleInput, [Out] INPUT_RECORD[] lpBuffer, uint nLength, out uint lpNumberOfEventsRead);
+  [StructLayout(LayoutKind.Sequential)] public struct COORD { public short X; public short Y; public COORD(short x, short y){X=x;Y=y;} }
+  [StructLayout(LayoutKind.Sequential)] public struct KEY_EVENT_RECORD { public uint bKeyDown; public ushort wRepeatCount; public ushort wVirtualKeyCode; public ushort wVirtualScanCode; public char UnicodeChar; public uint dwControlKeyState; }
+  [StructLayout(LayoutKind.Sequential)] public struct MOUSE_EVENT_RECORD { public COORD dwMousePosition; public uint dwButtonState; public uint dwControlKeyState; public uint dwEventFlags; }
+  [StructLayout(LayoutKind.Explicit)] public struct EVENT_UNION {
+    [FieldOffset(0)] public KEY_EVENT_RECORD KeyEvent;
+    [FieldOffset(0)] public MOUSE_EVENT_RECORD MouseEvent;
+  }
+  [StructLayout(LayoutKind.Sequential)] public struct INPUT_RECORD { public ushort EventType; public EVENT_UNION Event; }
+  public static uint GetMode() { IntPtr h = GetStdHandle(STD_INPUT_HANDLE); uint mode=0; GetConsoleMode(h, out mode); return mode; }
+  public static bool EnableMouse() {
+    IntPtr h = GetStdHandle(STD_INPUT_HANDLE); uint mode;
+    if (!GetConsoleMode(h, out mode)) return false;
+    uint newMode = (mode | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS) & ~ENABLE_QUICK_EDIT_MODE;
+    return SetConsoleMode(h, newMode);
+  }
+  public static bool RestoreMode(uint mode) { IntPtr h = GetStdHandle(STD_INPUT_HANDLE); return SetConsoleMode(h, mode); }
+  public class InputEvent {
+    public string Kind = "None";
+    public string Key = "";
+    public char Char = '\0';
+    public bool KeyDown = false;
+    public int MouseX = -1;
+    public int MouseY = -1;
+    public int ButtonState = 0;
+    public int EventFlags = 0;
+  }
+  public static InputEvent ReadEvent() {
+    IntPtr h = GetStdHandle(STD_INPUT_HANDLE);
+    INPUT_RECORD[] buf = new INPUT_RECORD[1]; uint read = 0;
+    InputEvent ev = new InputEvent();
+    if (!ReadConsoleInput(h, buf, 1, out read) || read == 0) return ev;
+    INPUT_RECORD rec = buf[0];
+    if (rec.EventType == KEY_EVENT) {
+      ev.Kind = "Key"; ev.KeyDown = rec.Event.KeyEvent.bKeyDown != 0;
+      ev.Char = rec.Event.KeyEvent.UnicodeChar;
+      try { ev.Key = ((ConsoleKey)rec.Event.KeyEvent.wVirtualKeyCode).ToString(); } catch { ev.Key = ""; }
+      return ev;
+    }
+    if (rec.EventType == MOUSE_EVENT) {
+      ev.Kind = "Mouse";
+      ev.MouseX = rec.Event.MouseEvent.dwMousePosition.X;
+      ev.MouseY = rec.Event.MouseEvent.dwMousePosition.Y;
+      ev.ButtonState = (int)rec.Event.MouseEvent.dwButtonState;
+      ev.EventFlags = (int)rec.Event.MouseEvent.dwEventFlags;
+      return ev;
+    }
+    ev.Kind = "Other";
+    return ev;
+  }
+}
+"@
+                Add-Type -TypeDefinition $src -Language CSharp -ErrorAction Stop | Out-Null
+            }
+            $script:Tui.MouseApiReady = $true
+        } catch {
+            $script:Tui.MouseApiReady = $false
+            $script:Tui.MouseApiError = $_.Exception.Message
+        }
+        return [bool]$script:Tui.MouseApiReady
+    }
+
+    function Enable-TuiMouse {
+        try {
+            if (-not (Ensure-TuiMouseApi)) { return $false }
+            Ensure-TuiMouseProp 'MouseDepth' 0
+            if (-not $script:Tui.OriginalConsoleMode) {
+                try { $script:Tui.OriginalConsoleMode = [PCDConsoleInput]::GetMode() } catch { }
+            }
+            $ok = [PCDConsoleInput]::EnableMouse()
+            if ($ok) {
+                $script:Tui.MouseEnabled = $true
+                $script:Tui.MouseDepth = [int]$script:Tui.MouseDepth + 1
+            }
+            return [bool]$ok
+        } catch { $script:Tui.MouseEnabled = $false; return $false }
+    }
+
+    function Disable-TuiMouse {
+        try {
+            Ensure-TuiMouseProp 'MouseDepth' 0
+            $script:Tui.MouseDepth = [Math]::Max(0, [int]$script:Tui.MouseDepth - 1)
+            if ([int]$script:Tui.MouseDepth -gt 0) {
+                # Still inside nested TUI menu; keep mouse enabled.
+                try { [PCDConsoleInput]::EnableMouse() | Out-Null; $script:Tui.MouseEnabled = $true } catch { }
+                return
+            }
+            if ($script:Tui.MouseApiReady -and $script:Tui.OriginalConsoleMode) {
+                [PCDConsoleInput]::RestoreMode([uint32]$script:Tui.OriginalConsoleMode) | Out-Null
+            }
+        } catch { }
+        try { $script:Tui.MouseEnabled = $false } catch {}
+    }
+    function Read-TuiInputEvent {
+        # Returns normalized hashtable: @{ Kind='Key'/'Mouse'; Key=...; Char=...; MouseX=..; MouseY=..; Click=$true/$false; Wheel=1/-1/0 }
+        if ($script:Tui.MouseEnabled -and (Ensure-TuiMouseApi)) {
+            while ($true) {
+                $ev = [PCDConsoleInput]::ReadEvent()
+                if ($null -eq $ev) { return @{ Kind='None' } }
+                if ($ev.Kind -eq 'Key') {
+                    if (-not $ev.KeyDown) { continue }
+                    $k = [string]$ev.Key
+                    $ch = [char]$ev.Char
+                    # Normalizar Enter/Escape/Arrows ya vienen como nombres de ConsoleKey
+                    return @{ Kind='Key'; Key=$k; Char=$ch }
+                }
+                if ($ev.Kind -eq 'Mouse') {
+                    $flags = [int]$ev.EventFlags
+                    $btn = [int]$ev.ButtonState
+                    # Wheel
+                    if ($flags -eq 0x0004) {
+                        $hi = ([int]$btn -shr 16) -band 0xFFFF
+                        $delta = if ($hi -ge 0x8000) { $hi - 0x10000 } else { $hi }
+                        if ($delta -gt 0) { return @{ Kind='Mouse'; MouseX=$ev.MouseX; MouseY=$ev.MouseY; Click=$false; Wheel=1 } }
+                        if ($delta -lt 0) { return @{ Kind='Mouse'; MouseX=$ev.MouseX; MouseY=$ev.MouseY; Click=$false; Wheel=-1 } }
+                        continue
+                    }
+                    # Left button press (no move, no double click required)
+                    if ($flags -eq 0 -and ($btn -band 0x0001) -ne 0) {
+                        return @{ Kind='Mouse'; MouseX=$ev.MouseX; MouseY=$ev.MouseY; Click=$true; Wheel=0 }
+                    }
+                    # ignore move/right/double etc
+                    continue
+                }
+                # Other events: loop
+            }
+        }
+
+        # Fallback: teclado only (ReadKey)
+        $k = Read-TuiKey
+        if ($null -eq $k) { return @{ Kind='None' } }
+        $ch = $null; try { $ch = $k.KeyChar } catch { $ch = [char]0 }
+        $name = ''; try { $name = [string]$k.Key } catch { $name = '' }
+        return @{ Kind='Key'; Key=$name; Char=$ch }
+    }
     function Invoke-TuiMenu {
         param(
             [string]$Title,
             [string[]]$InfoLines = @(),
             [object[]]$Items = @(),
             [int]$DefaultIndex = 0,
-            [string]$Help = 'Flechas mover  Enter seleccionar  Esc volver'
+            [string]$Help = ''
         )
         $selected = $DefaultIndex
         if ($selected -lt 0) { $selected = 0 }
         if ($selected -ge $Items.Count) { $selected = [Math]::Max(0, $Items.Count - 1) }
 
-        while ($true) {
-            $width = Get-TuiWidth
-            try { Clear-Host } catch { try { [Console]::Clear() } catch { } }
-            Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
-            Write-TuiRow -Text ("  PC DIAGNOSTICS  v$($script:Version)  |  $Title") -Width $width -Color ([ConsoleColor]::Cyan)
-            Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
-            foreach ($line in $InfoLines) {
-                Write-TuiRow -Text ("  $line") -Width $width -Color ([ConsoleColor]::Gray)
-            }
-            if ($InfoLines.Count -gt 0) {
+        $mouseOn = Enable-TuiMouse
+        $helpText = $Help
+        if (-not $helpText) {
+            $helpText = if ($mouseOn) { 'Flechas/Wheel mover  Enter/Click seleccionar  Esc volver' } else { 'Flechas mover  Enter seleccionar  Esc volver' }
+        }
+
+        $__result = $null
+        try {
+            while ($true) {
+                $width = Get-TuiWidth
+                try { Clear-Host } catch { try { [Console]::Clear() } catch { } }
+                Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
+                Write-TuiRow -Text ("  PC DIAGNOSTICS  v$($script:Version)  |  $Title") -Width $width -Color ([ConsoleColor]::Cyan)
                 Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
-            }
+                foreach ($line in $InfoLines) {
+                    Write-TuiRow -Text ("  $line") -Width $width -Color ([ConsoleColor]::Gray)
+                }
+                if ($InfoLines.Count -gt 0) {
+                    Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                }
 
-            for ($i = 0; $i -lt $Items.Count; $i++) {
-                $item = $Items[$i]
-                $label = [string]$item.Label
-                $prefix = if ($i -eq $selected) { '> ' } else { '  ' }
-                $color = [ConsoleColor]::Gray
-                if ($item.Color) { $color = [ConsoleColor]$item.Color }
-                if ($i -eq $selected) { $color = [ConsoleColor]::Cyan }
-                Write-TuiRow -Text ("  $prefix$label") -Width $width -Color $color
-            }
+                $itemRows = @()
+                for ($i = 0; $i -lt $Items.Count; $i++) {
+                    $item = $Items[$i]
+                    $label = [string]$item.Label
+                    $prefix = if ($i -eq $selected) { ' > ' } else { '   ' }
+                    $display = " $prefix$label"
+                    $color = [ConsoleColor]::Gray
+                    if ($item.Color) { $color = [ConsoleColor]$item.Color }
+                    if ($i -eq $selected) { $color = [ConsoleColor]::Black; $bg = [ConsoleColor]::Cyan } else { $bg = $null }
+                    $rowY = -1
+                    try { $rowY = [Console]::CursorTop } catch { $rowY = -1 }
+                    $itemRows += $rowY
+                    if ($null -ne $bg) {
+                        try {
+                            $text = $display
+                            if ($text.Length -gt ($width - 2)) { $text = $text.Substring(0, [Math]::Max(0, $width - 5)) + '...' }
+                            $pad = [Math]::Max(0, $width - 2 - $text.Length)
+                            [Console]::Write('|' )
+                            $oldFg = [Console]::ForegroundColor; $oldBg = [Console]::BackgroundColor
+                            [Console]::ForegroundColor = $color; [Console]::BackgroundColor = $bg
+                            [Console]::Write($text + (' ' * $pad))
+                            [Console]::ForegroundColor = $oldFg; [Console]::BackgroundColor = $oldBg
+                            [Console]::WriteLine('|')
+                        } catch {
+                            Write-TuiRow -Text ("  $prefix$label") -Width $width -Color $color
+                        }
+                    } else {
+                        Write-TuiRow -Text ("  $prefix$label") -Width $width -Color $color
+                    }
+                }
 
-            Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
-            Write-TuiRow -Text ("  $Help") -Width $width -Color ([ConsoleColor]::DarkGray)
-            Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                Write-TuiRow -Text ("  $helpText") -Width $width -Color ([ConsoleColor]::DarkGray)
+                Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
 
-            $key = Read-TuiKey
-            if ($null -eq $key) { throw "No se pudo leer tecla de consola: $($script:Tui.LastError)" }
-            switch ($key.Key) {
-                'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $Items.Count - 1 } }
-                'DownArrow' { if ($selected -lt ($Items.Count - 1)) { $selected++ } else { $selected = 0 } }
-                'Home'      { $selected = 0 }
-                'End'       { $selected = [Math]::Max(0, $Items.Count - 1) }
-                'Enter'     { return $Items[$selected].Value }
-                'Escape'    { return '__BACK__' }
-                default {
-                    # permitir seleccionar por numero rapido si el item tiene Hotkey
-                    $ch = [string]$key.KeyChar
-                    if ($ch) {
-                        $ch = $ch.ToUpperInvariant()
-                        for ($j = 0; $j -lt $Items.Count; $j++) {
-                            if ($Items[$j].Hotkey -and ([string]$Items[$j].Hotkey).ToUpperInvariant() -eq $ch) {
-                                return $Items[$j].Value
+                $ev = Read-TuiInputEvent
+                if ($null -eq $ev -or $ev.Kind -eq 'None') { continue }
+
+                $__picked = $null
+                if ($ev.Kind -eq 'Key') {
+                    switch ([string]$ev.Key) {
+                        'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $Items.Count - 1 } }
+                        'DownArrow' { if ($selected -lt ($Items.Count - 1)) { $selected++ } else { $selected = 0 } }
+                        'Home'      { $selected = 0 }
+                        'End'       { $selected = [Math]::Max(0, $Items.Count - 1) }
+                        'Enter'     { $__picked = $Items[$selected].Value }
+                        'Escape'    { $__picked = '__BACK__' }
+                        default {
+                            $ch = [string]$ev.Char
+                            if ($ch) {
+                                $u = $ch.ToUpperInvariant()
+                                for ($j = 0; $j -lt $Items.Count; $j++) {
+                                    if ($Items[$j].Hotkey -and ([string]$Items[$j].Hotkey).ToUpperInvariant() -eq $u) {
+                                        $__picked = $Items[$j].Value
+                                        break
+                                    }
+                                }
                             }
                         }
                     }
+                } elseif ($ev.Kind -eq 'Mouse') {
+                    if ($ev.Wheel -gt 0) {
+                        if ($selected -gt 0) { $selected-- } else { $selected = $Items.Count - 1 }
+                    } elseif ($ev.Wheel -lt 0) {
+                        if ($selected -lt ($Items.Count - 1)) { $selected++ } else { $selected = 0 }
+                    } elseif ($ev.Click) {
+                        $clickedIndex = -1
+                        for ($j = 0; $j -lt $itemRows.Count; $j++) {
+                            if ([int]$itemRows[$j] -eq [int]$ev.MouseY) { $clickedIndex = $j; break }
+                        }
+                        if ($clickedIndex -ge 0) {
+                            $selected = $clickedIndex
+                            $__picked = $Items[$selected].Value
+                        }
+                    }
                 }
-            }
-        }
-    }
 
+                if ($null -ne $__picked) { $__result = $__picked; break }
+            }
+        } finally {
+            if ($mouseOn) { Disable-TuiMouse }
+        }
+        return $__result
+    }
     function Invoke-TuiPause([string]$Message='Presiona una tecla para continuar...') {
         Write-Host ''
         Write-Host ("  $Message") -ForegroundColor DarkGray
@@ -521,6 +749,8 @@ try {
 
     function Set-Profile([string]$Profile) {
         foreach ($m in $script:Modules) { $m.Enabled = $true }
+        # Modulos marcados como lentos/profundos quedan opt-in por defecto
+        foreach ($m in $script:Modules) { if ($m.Id -eq 'deep') { $m.Enabled = $false } }
         $script:Config.ProfileName = $Profile
         $script:Config.PingEnabled = $true
         $script:Config.Deep = $true
@@ -542,6 +772,18 @@ try {
                 $script:Config.PingCount = 30
                 $script:Config.PingDelayMs = 350
                 $script:Config.EventHours = 24
+            }
+            'Esencial' {
+                foreach ($m in $script:Modules) { $m.Enabled = $false }
+                foreach ($id in @('system','security','storage','network','events','hardware')) {
+                    $mm = $script:Modules | Where-Object { $_.Id -eq $id } | Select-Object -First 1
+                    if ($mm) { $mm.Enabled = $true }
+                }
+                $script:Config.PingEnabled = $true
+                $script:Config.PingCount = 15
+                $script:Config.PingDelayMs = 250
+                $script:Config.EventHours = 24
+                $script:Config.Deep = $false
             }
             'Solo red' {
                 foreach ($m in $script:Modules) { $m.Enabled = $false }
@@ -595,8 +837,14 @@ try {
         } else {
             Write-UiLine "  Ping            : Desactivado" DarkGray
         }
-        if ($disabled.Count -gt 0) {
-            Write-UiLine ("  Omitidos        : {0}" -f (($disabled | ForEach-Object { $_.Name }) -join ', ')) DarkYellow
+        Write-UiLine "" DarkGray
+        Write-UiLine "  QUE INCLUIRA EL REPORTE:" Green
+        foreach ($m in $enabled) { $tag = if ($m.Time -eq 'lento' -and $m.Name -notmatch '\[LENTO\]') { ' [LENTO]' } elseif ($m.Time -eq 'variable') { ' [tiempo variable]' } else { '' }; Write-UiLine ("    [X] {0}{1}" -f $m.Name, $tag) Gray }
+        Write-UiLine "  NO INCLUIDO (omitido):" Yellow
+        if ($disabled.Count -eq 0) {
+            Write-UiLine "    (ninguno)" DarkGray
+        } else {
+            foreach ($m in $disabled) { $tag = if ($m.Time -eq 'lento' -and $m.Name -notmatch '\[LENTO\]') { ' [LENTO]' } elseif ($m.Time -eq 'variable') { ' [tiempo variable]' } else { '' }; Write-UiLine ("    [ ] {0}{1}" -f $m.Name, $tag) DarkYellow }
         }
     }
 
@@ -612,9 +860,9 @@ try {
             Write-UiLine ''
             Write-UiLine "  A = Activar todos   N = Desactivar todos   0 = Volver" DarkGray
             $sel = Read-Host "  Escribe numero para alternar (o A/N/0)"
-            if ($null -eq $sel) { return }
+            if ($null -eq $sel) { break }
             $sel = $sel.Trim().ToUpperInvariant()
-            if ($sel -eq '0' -or $sel -eq '') { $script:Config.ProfileName = 'Personalizado'; return }
+            if ($sel -eq '0' -or $sel -eq '') { $script:Config.ProfileName = 'Personalizado'; break }
             if ($sel -eq 'A') { foreach($m in $script:Modules){ $m.Enabled = $true }; $script:Config.ProfileName='Personalizado'; continue }
             if ($sel -eq 'N') { foreach($m in $script:Modules){ $m.Enabled = $false }; $script:Config.ProfileName='Personalizado'; continue }
             $n = 0
@@ -640,7 +888,7 @@ try {
             Write-UiLine "  8. Preset exhaustivo (60 paquetes, 350ms)" DarkGray
             Write-UiLine "  0. Volver" DarkGray
             $sel = Read-Host "  Opcion"
-            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { return }
+            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { break }
             switch ($sel.Trim()) {
                 '1' { $script:Config.PingEnabled = -not $script:Config.PingEnabled }
                 '2' {
@@ -682,7 +930,7 @@ try {
             Write-UiLine "  Nota: por defecto la key se carga manualmente en el HTML. No se lee .env automaticamente." DarkYellow
             Write-UiLine "  0. Volver" DarkGray
             $sel = Read-Host "  Opcion"
-            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { return }
+            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { break }
             switch ($sel.Trim()) {
                 '1' { $script:Config.AiEnabled = -not $script:Config.AiEnabled }
                 '2' {
@@ -717,7 +965,7 @@ try {
             Write-UiLine ("  4. Carpeta de salida (actual: {0})" -f $(if($script:Config.OutputFolder){$script:Config.OutputFolder}else{'Escritorio (auto)'})) White
             Write-UiLine "  0. Volver" DarkGray
             $sel = Read-Host "  Opcion"
-            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { return }
+            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { break }
             switch ($sel.Trim()) {
                 '1' { $script:Config.OpenHtml = -not $script:Config.OpenHtml }
                 '2' { $script:Config.ExportJson = -not $script:Config.ExportJson }
@@ -754,44 +1002,52 @@ try {
             Write-SectionTitle "Menu principal"
             Write-UiLine "  1. Iniciar diagnostico (perfil actual)" Green
             Write-UiLine "  2. Perfil: Completo (recomendado)" White
-            Write-UiLine "  3. Perfil: Rapido" White
-            Write-UiLine "  4. Perfil: Solo red" White
-            Write-UiLine "  5. Perfil: Solo seguridad" White
-            Write-UiLine "  6. Perfil: Solo hardware" White
-            Write-UiLine "  7. Personalizar modulos (activar/desactivar)" White
-            Write-UiLine "  8. Configurar ping / estabilidad" White
-            Write-UiLine "  9. Opciones de salida" White
-            Write-UiLine " 10. Configurar IA (Gemini)" White
-            Write-UiLine (" 11. Interfaz: TUI / Clasica (actual: {0})" -f $script:Config.UiMode) White
+            Write-UiLine "  3. Perfil: Esencial (rapido, solo lo importante)" White
+            Write-UiLine "  4. Perfil: Rapido" White
+            Write-UiLine "  5. Perfil: Solo red" White
+            Write-UiLine "  6. Perfil: Solo seguridad" White
+            Write-UiLine "  7. Perfil: Solo hardware" White
+            Write-UiLine "  8. Personalizar modulos (activar/desactivar)" White
+            Write-UiLine "  9. Configurar ping / estabilidad" White
+            Write-UiLine " 10. Opciones de salida" White
+            Write-UiLine " 11. Configurar IA (Gemini)" White
+            Write-UiLine (" 12. Interfaz: TUI / Clasica (actual: {0})" -f $script:Config.UiMode) White
             Write-UiLine "  0. Salir" DarkGray
             Write-UiLine ''
             $choice = Read-Host "  Selecciona una opcion [1]"
             if ($null -eq $choice -or $choice.Trim() -eq '') { $choice = '1' }
+            $__result = $null
+            $__continue = $false
             switch ($choice.Trim()) {
-                '1' { return $true }
-                '2' { Set-Profile 'Completo'; $picked='Completo' }
-                '3' { Set-Profile 'Rapido'; $picked='Rapido' }
-                '4' { Set-Profile 'Solo red'; $picked='Solo red' }
-                '5' { Set-Profile 'Solo seguridad'; $picked='Solo seguridad' }
-                '6' { Set-Profile 'Solo hardware'; $picked='Solo hardware' }
-                '7' { Show-ModulesMenu; continue }
-                '8' { Show-PingMenu; continue }
-                '9' { Show-OutputMenu; continue }
-                '10' { Show-AiMenu; continue }
-                '11' { Show-UiModeMenuClassic; if ((Get-EffectiveUiMode) -eq 'Tui') { return '__SWITCH_UI__' }; continue }
-                '0' { return $false }
-                default { return $true }
+                '1'  { $__result = $true }
+                '2'  { Set-Profile 'Completo'; $picked='Completo' }
+                '3'  { Set-Profile 'Esencial'; $picked='Esencial' }
+                '4'  { Set-Profile 'Rapido'; $picked='Rapido' }
+                '5'  { Set-Profile 'Solo red'; $picked='Solo red' }
+                '6'  { Set-Profile 'Solo seguridad'; $picked='Solo seguridad' }
+                '7'  { Set-Profile 'Solo hardware'; $picked='Solo hardware' }
+                '8'  { Show-ModulesMenu; $__continue = $true }
+                '9'  { Show-PingMenu; $__continue = $true }
+                '10' { Show-OutputMenu; $__continue = $true }
+                '11' { Show-AiMenu; $__continue = $true }
+                '12' { Show-UiModeMenuClassic; if ((Get-EffectiveUiMode) -eq 'Tui') { $__result = '__SWITCH_UI__' } else { $__continue = $true } }
+                '0'  { $__result = $false }
+                default { $__result = $true }
             }
-            if ($choice.Trim() -in @('2','3','4','5','6')) {
+            if ($null -ne $__result) { break }
+            if ($__continue) { continue }
+            if ($choice.Trim() -in @('2','3','4','5','6','7')) {
                 Write-UiLine ''
                 Write-UiLine ("  Perfil seleccionado: {0}" -f $script:Config.ProfileName) Cyan
                 $go = Read-Host "  Iniciar ahora con este perfil? [S/n]"
                 if ($null -eq $go -or $go.Trim() -eq '' -or $go.Trim().ToUpperInvariant() -eq 'S' -or $go.Trim().ToUpperInvariant() -eq 'SI' -or $go.Trim().ToUpperInvariant() -eq 'Y') {
-                    return $true
+                    $__result = $true
+                    break
                 }
                 continue
             }
         }
+        return $__result
     }
 
 
@@ -810,9 +1066,10 @@ try {
             Write-UiLine "  3. Clasica (menu actual)" White
             Write-UiLine "  0. Volver" DarkGray
             $sel = Read-Host "  Opcion"
-            if ($null -eq $sel -or $sel.Trim() -eq '' -or $sel.Trim() -eq '0') { return }
+            if ($null -eq $sel -or $sel.Trim() -eq '' -or $sel.Trim() -eq '0') { break }
+            $__done = $false
             switch ($sel.Trim()) {
-                '1' { Set-UiMode -Mode 'Auto'; Write-UiLine "  Modo: Auto" Green; return }
+                '1' { Set-UiMode -Mode 'Auto'; Write-UiLine "  Modo: Auto" Green; $__done = $true }
                 '2' {
                     Set-UiMode -Mode 'Tui'
                     if ((Get-EffectiveUiMode) -ne 'Tui') {
@@ -821,10 +1078,11 @@ try {
                     } else {
                         Write-UiLine "  Modo: TUI" Green
                     }
-                    return
+                    $__done = $true
                 }
-                '3' { Set-UiMode -Mode 'Classic'; Disable-Tui; Write-UiLine "  Modo: Clasica" Green; return }
+                '3' { Set-UiMode -Mode 'Classic'; Disable-Tui; Write-UiLine "  Modo: Clasica" Green; $__done = $true }
             }
+            if ($__done) { break }
         }
     }
     # ---------------------------
@@ -841,48 +1099,76 @@ try {
 
     function Show-ModulesMenuTui {
         $selected = 0
-        while ($true) {
-            $width = Get-TuiWidth
-            try { Clear-Host } catch { try { [Console]::Clear() } catch { } }
-            Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
-            Write-TuiRow -Text ("  PC DIAGNOSTICS  v$($script:Version)  |  Seleccion de modulos") -Width $width -Color ([ConsoleColor]::Cyan)
-            Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
-            Write-TuiRow -Text "  Espacio: activar/desactivar   A: todos   N: ninguno   Enter/Esc: volver" -Width $width -Color ([ConsoleColor]::DarkGray)
-            Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
-            for ($i = 0; $i -lt $script:Modules.Count; $i++) {
-                $m = $script:Modules[$i]
-                $mark = if ($m.Enabled) { '[X]' } else { '[ ]' }
-                $prefix = if ($i -eq $selected) { '> ' } else { '  ' }
-                $label = "{0}{1} {2}" -f $prefix, $mark, $m.Name
-                $color = if ($m.Enabled) { [ConsoleColor]::White } else { [ConsoleColor]::DarkGray }
-                if ($i -eq $selected) { $color = [ConsoleColor]::Cyan }
-                Write-TuiRow -Text ("  $label") -Width $width -Color $color
-            }
-            Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
-            $enabledCount = @($script:Modules | Where-Object { $_.Enabled }).Count
-            Write-TuiRow -Text ("  Activos: $enabledCount / $($script:Modules.Count)   Perfil: $($script:Config.ProfileName)") -Width $width -Color ([ConsoleColor]::Gray)
-            Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
+        $mouseOn = Enable-TuiMouse
+        try {
+            while ($true) {
+                $width = Get-TuiWidth
+                try { Clear-Host } catch { try { [Console]::Clear() } catch { } }
+                Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
+                Write-TuiRow -Text ("  PC DIAGNOSTICS  v$($script:Version)  |  Seleccion de modulos") -Width $width -Color ([ConsoleColor]::Cyan)
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                $hint = if ($mouseOn) { '  Click: activar/desactivar   Espacio: toggle   A: todos   N: ninguno   Enter/Esc: volver' } else { '  Espacio: activar/desactivar   A: todos   N: ninguno   Enter/Esc: volver' }
+                Write-TuiRow -Text $hint -Width $width -Color ([ConsoleColor]::DarkGray)
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                $itemRows = @()
+                for ($i = 0; $i -lt $script:Modules.Count; $i++) {
+                    $m = $script:Modules[$i]
+                    $mark = if ($m.Enabled) { '[X]' } else { '[ ]' }
+                    $prefix = if ($i -eq $selected) { ' > ' } else { '   ' }
+                    $label = "{0}{1} {2}" -f $prefix, $mark, $m.Name
+                    $rowY = -1; try { $rowY = [Console]::CursorTop } catch { $rowY = -1 }
+                    $itemRows += $rowY
+                    $color = if ($m.Enabled) { [ConsoleColor]::White } else { [ConsoleColor]::DarkGray }
+                    if ($i -eq $selected) { $color = [ConsoleColor]::Cyan }
+                    Write-TuiRow -Text ("  $label") -Width $width -Color $color
+                }
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                $enabledCount = @($script:Modules | Where-Object { $_.Enabled }).Count
+                Write-TuiRow -Text ("  Activos: $enabledCount / $($script:Modules.Count)   Perfil: $($script:Config.ProfileName)") -Width $width -Color ([ConsoleColor]::Gray)
+                Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
 
-            $key = Read-TuiKey
-            if ($null -eq $key) { throw "No se pudo leer tecla de consola: $($script:Tui.LastError)" }
-            switch ($key.Key) {
-                'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $script:Modules.Count - 1 } }
-                'DownArrow' { if ($selected -lt ($script:Modules.Count - 1)) { $selected++ } else { $selected = 0 } }
-                'Spacebar'  { $script:Modules[$selected].Enabled = -not $script:Modules[$selected].Enabled; $script:Config.ProfileName = 'Personalizado' }
-                'Enter'     { return }
-                'Escape'    { return }
-                default {
-                    $ch = [string]$key.KeyChar
-                    if ($ch) {
-                        $u = $ch.ToUpperInvariant()
-                        if ($u -eq 'A') { foreach($m in $script:Modules){ $m.Enabled = $true }; $script:Config.ProfileName='Personalizado' }
-                        elseif ($u -eq 'N') { foreach($m in $script:Modules){ $m.Enabled = $false }; $script:Config.ProfileName='Personalizado' }
+                $ev = Read-TuiInputEvent
+                if ($null -eq $ev -or $ev.Kind -eq 'None') { continue }
+                $__done = $false
+                if ($ev.Kind -eq 'Key') {
+                    switch ([string]$ev.Key) {
+                        'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $script:Modules.Count - 1 } }
+                        'DownArrow' { if ($selected -lt ($script:Modules.Count - 1)) { $selected++ } else { $selected = 0 } }
+                        'Spacebar'  { $script:Modules[$selected].Enabled = -not $script:Modules[$selected].Enabled; $script:Config.ProfileName = 'Personalizado' }
+                        'Enter'     { $__done = $true }
+                        'Escape'    { $__done = $true }
+                        default {
+                            $ch = [string]$ev.Char
+                            if ($ch) {
+                                $u = $ch.ToUpperInvariant()
+                                if ($u -eq 'A') { foreach($m in $script:Modules){ $m.Enabled = $true }; $script:Config.ProfileName='Personalizado' }
+                                elseif ($u -eq 'N') { foreach($m in $script:Modules){ $m.Enabled = $false }; $script:Config.ProfileName='Personalizado' }
+                            }
+                        }
+                    }
+                } elseif ($ev.Kind -eq 'Mouse') {
+                    if ($ev.Wheel -gt 0) {
+                        if ($selected -gt 0) { $selected-- } else { $selected = $script:Modules.Count - 1 }
+                    } elseif ($ev.Wheel -lt 0) {
+                        if ($selected -lt ($script:Modules.Count - 1)) { $selected++ } else { $selected = 0 }
+                    } elseif ($ev.Click) {
+                        $clickedIndex = -1
+                        for ($j = 0; $j -lt $itemRows.Count; $j++) {
+                            if ([int]$itemRows[$j] -eq [int]$ev.MouseY) { $clickedIndex = $j; break }
+                        }
+                        if ($clickedIndex -ge 0) {
+                            $selected = $clickedIndex
+                            $script:Modules[$selected].Enabled = -not $script:Modules[$selected].Enabled
+                            $script:Config.ProfileName = 'Personalizado'
+                        }
                     }
                 }
+                if ($__done) { break }
             }
+        } finally {
+            if ($mouseOn) { Disable-TuiMouse }
         }
     }
-
     function Show-PingMenuTui {
         while ($true) {
             $targets = ($script:Config.PingTargets -join ', ')
@@ -902,6 +1188,7 @@ try {
                 "Duracion aproximada por objetivo: ~$( [Math]::Round((($script:Config.PingCount * ($script:Config.PingTimeoutMs + $script:Config.PingDelayMs)) / 1000.0), 0) )s"
             ) -Items $items -DefaultIndex 0
             if ($null -eq $choice -or $choice -eq '__BACK__') { return }
+            $__back = $false
             switch ($choice) {
                 'toggle'  { $script:Config.PingEnabled = -not $script:Config.PingEnabled }
                 'count'   {
@@ -927,6 +1214,7 @@ try {
                 'pnormal' { $script:Config.PingCount=30; $script:Config.PingDelayMs=350; $script:Config.PingTimeoutMs=1000 }
                 'pfull'   { $script:Config.PingCount=60; $script:Config.PingDelayMs=350; $script:Config.PingTimeoutMs=1000 }
             }
+            if ($__back) { break }
         }
     }
 
@@ -941,6 +1229,7 @@ try {
             )
             $choice = Invoke-TuiMenu -Title 'Opciones de salida' -InfoLines @("Perfil: $($script:Config.ProfileName)") -Items $items
             if ($null -eq $choice -or $choice -eq '__BACK__') { return }
+            $__back = $false
             switch ($choice) {
                 'open'   { $script:Config.OpenHtml = -not $script:Config.OpenHtml }
                 'json'   { $script:Config.ExportJson = -not $script:Config.ExportJson }
@@ -952,6 +1241,7 @@ try {
                     else { Invoke-TuiPause 'La carpeta no existe.' }
                 }
             }
+            if ($__back) { break }
         }
     }
 
@@ -970,6 +1260,7 @@ try {
                 "Por defecto la key se carga manualmente en el HTML. No se lee .env automaticamente."
             ) -Items $items
             if ($null -eq $choice -or $choice -eq '__BACK__') { return }
+            $__back = $false
             switch ($choice) {
                 'toggle'   { $script:Config.AiEnabled = -not $script:Config.AiEnabled }
                 'model'    {
@@ -991,54 +1282,187 @@ try {
                     Invoke-TuiPause 'Key embebida eliminada. El HTML pedira la key manualmente.'
                 }
             }
+            if ($__back) { break }
         }
     }
 
     function Show-MainMenuTui {
-        while ($true) {
-            $enabled = @($script:Modules | Where-Object { $_.Enabled })
-            $targets = ($script:Config.PingTargets -join ', ')
-            $aiStatus = if (-not $script:Config.AiEnabled) { 'Desactivada' } elseif ($script:Config.AiEmbedKey -and $script:Config.AiApiKey) { 'Embebida (solo HTML)' } else { 'Manual en HTML' }
-            $items = @(
-                [pscustomobject]@{ Label = "Iniciar diagnostico (perfil actual)"; Value='run'; Color=[ConsoleColor]::Green }
-                [pscustomobject]@{ Label = "Perfil: Completo (recomendado)"; Value='p_full' }
-                [pscustomobject]@{ Label = "Perfil: Rapido"; Value='p_fast' }
-                [pscustomobject]@{ Label = "Perfil: Solo red"; Value='p_net' }
-                [pscustomobject]@{ Label = "Perfil: Solo seguridad"; Value='p_sec' }
-                [pscustomobject]@{ Label = "Perfil: Solo hardware"; Value='p_hw' }
-                [pscustomobject]@{ Label = "Personalizar modulos (activos: $($enabled.Count)/$($script:Modules.Count))"; Value='modules' }
-                [pscustomobject]@{ Label = "Configurar ping / estabilidad"; Value='ping' }
-                [pscustomobject]@{ Label = "Opciones de salida"; Value='output' }
-                [pscustomobject]@{ Label = "Configurar IA (Gemini)"; Value='ai' }
-                [pscustomobject]@{ Label = "Interfaz: $(Get-UiModeLabel) (cambiar)"; Value='uimode' }
-                [pscustomobject]@{ Label = "Salir"; Value='exit'; Color=[ConsoleColor]::DarkGray }
-            )
-            $info = @(
-                "Equipo: $($script:HostName)   Usuario: $($script:UserName)",
-                "Perfil: $($script:Config.ProfileName)   Modulos: $($enabled.Count)/$($script:Modules.Count)   Ping: $(if($script:Config.PingEnabled){"$($script:Config.PingCount) pkts -> $targets"}else{'OFF'})",
-                "IA: $aiStatus   Modelo: $($script:Config.AiModel)   Salida: $(if($script:Config.OutputFolder){$script:Config.OutputFolder}else{'Escritorio (auto)'})"
-            )
-            $choice = Invoke-TuiMenu -Title 'Menu principal' -InfoLines $info -Items $items -DefaultIndex 0
-            if ($null -eq $choice -or $choice -eq 'exit' -or $choice -eq '__BACK__') { return $false }
-            switch ($choice) {
-                'run'     { return $true }
-                'p_full'  { Set-Profile 'Completo'; if (Confirm-TuiStartProfile) { return $true } }
-                'p_fast'  { Set-Profile 'Rapido'; if (Confirm-TuiStartProfile) { return $true } }
-                'p_net'   { Set-Profile 'Solo red'; if (Confirm-TuiStartProfile) { return $true } }
-                'p_sec'   { Set-Profile 'Solo seguridad'; if (Confirm-TuiStartProfile) { return $true } }
-                'p_hw'    { Set-Profile 'Solo hardware'; if (Confirm-TuiStartProfile) { return $true } }
-                'modules' { Show-ModulesMenuTui }
-                'ping'    { Show-PingMenuTui }
-                'output'  { Show-OutputMenuTui }
-                'ai'      { Show-AiMenuTui }
-                'uimode'  {
-                    Show-UiModeMenuTui
-                    if ((Get-EffectiveUiMode) -ne 'Tui') { Disable-Tui; return '__SWITCH_UI__' }
+        $selected = 0
+        $mouseOn = Enable-TuiMouse
+        try {
+            while ($true) {
+                $enabled = @($script:Modules | Where-Object { $_.Enabled })
+                $disabled = @($script:Modules | Where-Object { -not $_.Enabled })
+                $targets = ($script:Config.PingTargets -join ', ')
+                $aiStatus = if (-not $script:Config.AiEnabled) { 'Desactivada' } elseif ($script:Config.AiEmbedKey -and $script:Config.AiApiKey) { 'Embebida (solo HTML)' } else { 'Manual en HTML' }
+                $items = @(
+                    [pscustomobject]@{ Label = "Iniciar diagnostico (perfil actual)"; Value='run'; Color=[ConsoleColor]::Green }
+                    [pscustomobject]@{ Label = "Perfil: Completo (recomendado)"; Value='p_full' }
+                    [pscustomobject]@{ Label = "Perfil: Esencial (rapido, solo lo importante)"; Value='p_ess' }
+                    [pscustomobject]@{ Label = "Perfil: Rapido"; Value='p_fast' }
+                    [pscustomobject]@{ Label = "Perfil: Solo red"; Value='p_net' }
+                    [pscustomobject]@{ Label = "Perfil: Solo seguridad"; Value='p_sec' }
+                    [pscustomobject]@{ Label = "Perfil: Solo hardware"; Value='p_hw' }
+                    [pscustomobject]@{ Label = "Personalizar modulos (activos: $($enabled.Count)/$($script:Modules.Count))"; Value='modules' }
+                    [pscustomobject]@{ Label = "Configurar ping / estabilidad"; Value='ping' }
+                    [pscustomobject]@{ Label = "Opciones de salida"; Value='output' }
+                    [pscustomobject]@{ Label = "Configurar IA (Gemini)"; Value='ai' }
+                    [pscustomobject]@{ Label = "Interfaz: $(Get-UiModeLabel) (cambiar)"; Value='uimode' }
+                    [pscustomobject]@{ Label = "Salir"; Value='exit'; Color=[ConsoleColor]::DarkGray }
+                )
+                if ($selected -lt 0) { $selected = 0 }
+                if ($selected -ge $items.Count) { $selected = $items.Count - 1 }
+
+                $width = [Math]::Max(60, (Get-TuiWidth) - 1) # evitar wrap en ultima columna
+                $leftW = [Math]::Max(38, [Math]::Min(56, [int]($width * 0.52)))
+                $rightW = $width - $leftW - 7
+                if ($rightW -lt 18) {
+                    $leftW = [Math]::Max(28, $width - 25)
+                    $rightW = [Math]::Max(10, $width - $leftW - 7)
+                }
+
+                $rightLines = @()
+                $rightColors = @()
+                $rightLines += "QUE INCLUIRA EL REPORTE"; $rightColors += [ConsoleColor]::Green
+                foreach ($m in $enabled) { $tag = if ($m.Time -eq 'lento' -and $m.Name -notmatch '\[LENTO\]') { " [LENTO]" } elseif ($m.Time -eq 'variable') { " [var]" } else { "" }; $rightLines += ("[X] " + $m.Name + $tag); $rightColors += [ConsoleColor]::Gray }
+                $rightLines += ""; $rightColors += [ConsoleColor]::DarkGray
+                $rightLines += "NO INCLUIDO (omitido)"; $rightColors += [ConsoleColor]::Yellow
+                if ($disabled.Count -eq 0) {
+                    $rightLines += "(ninguno)"; $rightColors += [ConsoleColor]::DarkGray
+                } else {
+                    foreach ($m in $disabled) { $tag = if ($m.Time -eq 'lento' -and $m.Name -notmatch '\[LENTO\]') { " [LENTO]" } elseif ($m.Time -eq 'variable') { " [var]" } else { "" }; $rightLines += ("[ ] " + $m.Name + $tag); $rightColors += [ConsoleColor]::DarkYellow }
+                }
+                $rightLines += ""; $rightColors += [ConsoleColor]::DarkGray
+                $rightLines += "Perfil: $($script:Config.ProfileName)"; $rightColors += [ConsoleColor]::Cyan
+                $rightLines += "Ping: $(if($script:Config.PingEnabled){"$($script:Config.PingCount) pkts"}else{'OFF'})"; $rightColors += [ConsoleColor]::DarkGray
+
+                try { Clear-Host } catch { try { [Console]::Clear() } catch { } }
+                Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
+                Write-TuiRow -Text ("  PC DIAGNOSTICS  v$($script:Version)  |  Menu principal") -Width $width -Color ([ConsoleColor]::Cyan)
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                $info = @(
+                    "Equipo: $($script:HostName)   Usuario: $($script:UserName)",
+                    "Perfil: $($script:Config.ProfileName)   Modulos: $($enabled.Count)/$($script:Modules.Count)   IA: $aiStatus",
+                    "Salida: $(if($script:Config.OutputFolder){$script:Config.OutputFolder}else{'Escritorio (auto)'})   Ping: $(if($script:Config.PingEnabled){"$($script:Config.PingCount) pkts -> $targets"}else{'OFF'})"
+                )
+                foreach ($line in $info) { Write-TuiRow -Text ("  $line") -Width $width -Color ([ConsoleColor]::Gray) }
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+
+                $totalRows = [Math]::Max($items.Count, $rightLines.Count)
+                $itemRows = @()
+                for ($i = 0; $i -lt $totalRows; $i++) {
+                    $leftText = ''
+                    $leftColor = [ConsoleColor]::Gray
+                    $leftSelected = $false
+                    $rowY = -1
+                    if ($i -lt $items.Count) {
+                        $prefix = if ($i -eq $selected) { ' > ' } else { '   ' }
+                        $leftText = "$prefix$($items[$i].Label)"
+                        $leftColor = if ($items[$i].Color) { [ConsoleColor]$items[$i].Color } else { [ConsoleColor]::Gray }
+                        if ($i -eq $selected) { $leftSelected = $true }
+                    } else {
+                        $leftText = ''
+                    }
+
+                    $rightText = if ($i -lt $rightLines.Count) { [string]$rightLines[$i] } else { '' }
+                    $rightColor = if ($i -lt $rightColors.Count) { [ConsoleColor]$rightColors[$i] } else { [ConsoleColor]::DarkGray }
+
+                    $l = $leftText
+                    if ($l.Length -gt ($leftW - 1)) { $l = $l.Substring(0, [Math]::Max(0, $leftW - 4)) + '...' }
+                    $lPad = [Math]::Max(0, $leftW - $l.Length)
+                    $r = $rightText
+                    if ($r.Length -gt ($rightW - 1)) { $r = $r.Substring(0, [Math]::Max(0, $rightW - 4)) + '...' }
+                    $rPad = [Math]::Max(0, $rightW - $r.Length)
+
+                    try { $rowY = [Console]::CursorTop } catch { $rowY = -1 }
+                    $itemRows += $rowY
+
+                    try {
+                        [Console]::Write('| ')
+                        $oldFg = [Console]::ForegroundColor; $oldBg = [Console]::BackgroundColor
+                        if ($leftSelected) {
+                            [Console]::ForegroundColor = [ConsoleColor]::Black
+                            [Console]::BackgroundColor = [ConsoleColor]::Cyan
+                        } else {
+                            [Console]::ForegroundColor = $leftColor
+                            [Console]::BackgroundColor = $oldBg
+                        }
+                        [Console]::Write($l + (' ' * $lPad))
+                        [Console]::ForegroundColor = $oldFg; [Console]::BackgroundColor = $oldBg
+                        [Console]::Write(' | ')
+                        [Console]::ForegroundColor = $rightColor
+                        [Console]::Write($r + (' ' * $rPad))
+                        [Console]::ForegroundColor = $oldFg
+                        [Console]::WriteLine(' |')
+                    } catch {
+                        Write-UiLine ("  " + $l + "  |  " + $r) Gray
+                    }
+                }
+
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                $helpText = if ($mouseOn) { 'Flechas/Wheel mover  Enter/Click seleccionar  Esc salir  (panel derecho = que incluye/omite el reporte)' } else { 'Flechas mover  Enter seleccionar  Esc salir  (panel derecho = que incluye/omite el reporte)' }
+                Write-TuiRow -Text ("  $helpText") -Width $width -Color ([ConsoleColor]::DarkGray)
+                Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
+
+                $ev = Read-TuiInputEvent
+                if ($null -eq $ev -or $ev.Kind -eq 'None') { continue }
+
+                $__picked = $null
+                if ($ev.Kind -eq 'Key') {
+                    switch ([string]$ev.Key) {
+                        'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $items.Count - 1 } }
+                        'DownArrow' { if ($selected -lt ($items.Count - 1)) { $selected++ } else { $selected = 0 } }
+                        'Home'      { $selected = 0 }
+                        'End'       { $selected = $items.Count - 1 }
+                        'Enter'     { $__picked = $items[$selected].Value }
+                        'Escape'    { $__picked = 'exit' }
+                        default { }
+                    }
+                } elseif ($ev.Kind -eq 'Mouse') {
+                    if ($ev.Wheel -gt 0) {
+                        if ($selected -gt 0) { $selected-- } else { $selected = $items.Count - 1 }
+                    } elseif ($ev.Wheel -lt 0) {
+                        if ($selected -lt ($items.Count - 1)) { $selected++ } else { $selected = 0 }
+                    } elseif ($ev.Click) {
+                        $clickedIndex = -1
+                        for ($j = 0; $j -lt $items.Count -and $j -lt $itemRows.Count; $j++) {
+                            if ([int]$itemRows[$j] -eq [int]$ev.MouseY) { $clickedIndex = $j; break }
+                        }
+                        if ($clickedIndex -ge 0) {
+                            $selected = $clickedIndex
+                            $__picked = $items[$selected].Value
+                        }
+                    }
+                }
+
+                if ($null -ne $__picked) {
+                    $choice = $__picked
+                    if ($choice -eq 'exit' -or $choice -eq '__BACK__') { return $false }
+                    $__result = $null
+                    switch ($choice) {
+                        'run'     { $__result = $true }
+                        'p_full'  { Set-Profile 'Completo'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'p_ess'   { Set-Profile 'Esencial'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'p_fast'  { Set-Profile 'Rapido'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'p_net'   { Set-Profile 'Solo red'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'p_sec'   { Set-Profile 'Solo seguridad'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'p_hw'    { Set-Profile 'Solo hardware'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'modules' { Show-ModulesMenuTui }
+                        'ping'    { Show-PingMenuTui }
+                        'output'  { Show-OutputMenuTui }
+                        'ai'      { Show-AiMenuTui }
+                        'uimode'  {
+                            Show-UiModeMenuTui
+                            if ((Get-EffectiveUiMode) -ne 'Tui') { Disable-Tui; $__result = '__SWITCH_UI__' }
+                        }
+                    }
+                    if ($null -ne $__result) { return $__result }
                 }
             }
+        } finally {
+            if ($mouseOn) { Disable-TuiMouse }
         }
     }
-
     function Confirm-TuiStartProfile {
         $items = @(
             [pscustomobject]@{ Label = "Iniciar ahora con perfil '$($script:Config.ProfileName)'"; Value='yes'; Color=[ConsoleColor]::Green }
@@ -1084,6 +1508,7 @@ try {
             )
             $choice = Invoke-TuiMenu -Title 'Diagnostico finalizado' -InfoLines $info -Items $items
             if ($null -eq $choice -or $choice -eq 'exit' -or $choice -eq '__BACK__') { return 0 }
+            $__result = $null
             switch ($choice) {
                 'open' {
                     try { Start-Process $script:OutHtml | Out-Null } catch { Invoke-TuiPause "No se pudo abrir el reporte: $($_.Exception.Message)" }
@@ -1111,10 +1536,12 @@ try {
                     $script:Recommendations.Clear()
                     $script:StepResults.Clear()
                     $script:StartTime = Get-Date
-                    return 2
+                    $__result = 2
                 }
             }
+            if ($null -ne $__result) { break }
         }
+        return $__result
     }
 
     # ---------------------------
@@ -1165,7 +1592,7 @@ try {
             } else {
                 $r = Show-MainMenuClassic
             }
-            if ($r -eq '__SWITCH_UI__') { continue }
+            if ($r -is [string] -and $r -eq '__SWITCH_UI__') { continue }
             return $r
         }
     }
@@ -1587,6 +2014,66 @@ try {
         $epText = ($execPolicy | ForEach-Object { "$($_.Scope)=$($_.ExecutionPolicy)" }) -join '; '
         $secRows += [PSCustomObject]@{ Control = 'Politica de ejecucion PowerShell'; Estado = 'Informativo'; Detalle = $epText }
 
+        Write-SubStep "Verificando Secure Boot, TPM y protecciones basadas en virtualizacion..."
+        $secureBoot = 'N/A'
+        try {
+            $sb = Confirm-SecureBootUEFI
+            $secureBoot = if ($sb) { 'Habilitado' } else { 'Deshabilitado' }
+        } catch { $secureBoot = 'No disponible (BIOS/Legacy o sin permisos)' }
+        $secRows += [PSCustomObject]@{ Control = 'Secure Boot'; Estado = $secureBoot; Detalle = 'Protege el arranque contra bootkits' }
+        if ($secureBoot -eq 'Deshabilitado') {
+            Add-Rec 'OPTIMIZE' 'Hardening' 'Secure Boot deshabilitado' 'Activa Secure Boot en UEFI si el hardware/OS lo soporta.' 'N/A'
+        }
+
+        $tpmPresent = $false; $tpmReady = $false; $tpmVer = 'N/A'
+        try {
+            $tpm = Get-Tpm
+            if ($tpm) {
+                $tpmPresent = [bool]$tpm.TpmPresent
+                $tpmReady = [bool]$tpm.TpmReady
+                $tpmVer = [string]$tpm.ManufacturerVersion
+            }
+        } catch {
+            try {
+                $tpmWmi = Get-CimInstance -Namespace root\CIMV2\Security\MicrosoftTpm -ClassName Win32_Tpm -ErrorAction SilentlyContinue
+                if ($tpmWmi) { $tpmPresent = $true; $tpmReady = [bool]$tpmWmi.IsReady_InitialValue; $tpmVer = [string]$tpmWmi.SpecVersion }
+            } catch { }
+        }
+        $tpmEstado = if ($tpmPresent -and $tpmReady) { 'Presente y listo' } elseif ($tpmPresent) { 'Presente (no listo)' } else { 'No detectado' }
+        $secRows += [PSCustomObject]@{ Control = 'TPM'; Estado = $tpmEstado; Detalle = "Version/Fabricante: $tpmVer" }
+        if (-not $tpmPresent) {
+            Add-Rec 'INFO' 'Hardening' 'TPM no detectado' 'Sin TPM se limitan BitLocker/Windows Hello/funciones de seguridad modernas.' 'N/A'
+        }
+
+        $dg = $null
+        try { $dg = Get-CimInstance -ClassName Win32_DeviceGuard -Namespace root\Microsoft\Windows\DeviceGuard -ErrorAction SilentlyContinue } catch { }
+        $vbsStatus = 'N/A'; $credGuard = 'N/A'; $hvci = 'N/A'
+        if ($dg) {
+            $vbsStatus = switch ([int]$dg.VirtualizationBasedSecurityStatus) { 0 { 'Deshabilitado' } 1 { 'Habilitado (sin ejecutar)' } 2 { 'En ejecucion' } default { [string]$dg.VirtualizationBasedSecurityStatus } }
+            $cgServices = @($dg.SecurityServicesRunning)
+            $credGuard = if ($cgServices -contains 1) { 'En ejecucion' } elseif (@($dg.SecurityServicesConfigured) -contains 1) { 'Configurado' } else { 'No configurado' }
+            $hvci = if ($cgServices -contains 2) { 'En ejecucion (Memory Integrity)' } elseif (@($dg.SecurityServicesConfigured) -contains 2) { 'Configurado' } else { 'No configurado' }
+        } else {
+            # Fallback registro HVCI
+            $hvciReg = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
+            if ($null -ne $hvciReg) { $hvci = if ($hvciReg -eq 1) { 'Habilitado (registro)' } else { 'Deshabilitado' } }
+        }
+        $secRows += [PSCustomObject]@{ Control = 'VBS (Virtualization Based Security)'; Estado = $vbsStatus; Detalle = 'Base para HVCI/Credential Guard' }
+        $secRows += [PSCustomObject]@{ Control = 'Credential Guard'; Estado = $credGuard; Detalle = 'Protege credenciales en memoria' }
+        $secRows += [PSCustomObject]@{ Control = 'HVCI / Memory Integrity'; Estado = $hvci; Detalle = 'Bloquea drivers/codigo no firmado en kernel' }
+        if ($hvci -match 'No configurado|Deshabilitado') {
+            Add-Rec 'OPTIMIZE' 'Hardening' 'Memory Integrity (HVCI) no activo' 'Activa Integridad de memoria en Seguridad de Windows > Aislamiento del nucleo (si es compatible).' 'start windowsdefender://devicesecurity'
+        }
+
+        # Advertencia BitLocker en OS
+        try {
+            $osBl = $blVols | Where-Object { $_.VolumeType -eq 'OperatingSystem' } | Select-Object -First 1
+            if ($osBl -and $osBl.ProtectionStatus -ne 'On') {
+                Add-Alert 'MEDIUM' 'Seguridad' "BitLocker no esta protegiendo el volumen del sistema ($($osBl.MountPoint))." 'Manage-bde -status'
+                Add-Rec 'OPTIMIZE' 'Seguridad' 'BitLocker no activo en el sistema' 'Considera activar BitLocker para proteger datos en caso de robo/perdida.' 'start ms-settings:deviceencryption'
+            }
+        } catch { }
+
         Write-SubStep "Auditando certificados raiz no estandar..."
         $customRoots = Get-ChildItem Cert:\LocalMachine\Root | Where-Object {
             $_.Issuer -notmatch '(Microsoft|DigiCert|VeriSign|GlobalSign|Entrust|GeoTrust|Thawte|Baltimore|COMODO|USERTrust|Sectigo|Let''s Encrypt|Google|Apple|Amazon|Starfield|Go Daddy|IdenTrust|QuoVadis|SwissSign|Certum|Actalis|Buypass|HARICA|SSL\.com|TWCA|XRamp|AffirmTrust|ISRG Root|D-TRUST|T-TeleSec|e-Szigno|ACCV|ANF|Certigna|NetLock|Microsec|Trustwave|SecureTrust)'
@@ -1811,12 +2298,15 @@ try {
         $phys = Get-PhysicalDisk | Sort-Object DeviceId
         $diskRows = @()
         foreach ($d in $phys) {
-            $rel = $d | Get-StorageReliabilityCounter
+            $rel = $null
+            try { $rel = $d | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue } catch { }
             $temp = $null
             if ($rel -and $rel.Temperature) { $temp = "$($rel.Temperature) C" }
-            $readErr = if ($rel) { $rel.ReadErrorsTotal } else { $null }
-            $wear = if ($rel) { $rel.Wear } else { $null }
-            $hours = if ($rel) { $rel.PowerOnHours } else { $null }
+            $readErr = if ($rel -and $null -ne $rel.ReadErrorsTotal) { $rel.ReadErrorsTotal } else { $null }
+            $readUnc = if ($rel -and $null -ne $rel.ReadErrorsUncorrected) { $rel.ReadErrorsUncorrected } else { $null }
+            $writeErr = if ($rel -and $null -ne $rel.WriteErrorsTotal) { $rel.WriteErrorsTotal } else { $null }
+            $wear = if ($rel -and $null -ne $rel.Wear) { $rel.Wear } else { $null }
+            $hours = if ($rel -and $null -ne $rel.PowerOnHours) { $rel.PowerOnHours } else { $null }
             $health = [string]$d.HealthStatus
             $reason = if ($d.HealthStatus -ne 'Healthy') { $d.OperationalStatus } else { '' }
             $diskRows += [PSCustomObject]@{
@@ -1827,6 +2317,8 @@ try {
                 Salud      = $health
                 Temp       = $temp
                 ErroresLec = $readErr
+                LecNoCorr  = $readUnc
+                ErroresEsc = $writeErr
                 Desgaste   = $wear
                 HorasEnc   = $hours
                 Motivo     = $reason
@@ -1834,6 +2326,14 @@ try {
             if ($d.HealthStatus -ne 'Healthy') {
                 Add-Alert 'HIGH' 'Almacenamiento' "Disco '$($d.FriendlyName)' reporta estado $($d.HealthStatus) ($($d.OperationalStatus))." 'chkdsk C: /scan'
                 Add-Rec 'CRITICAL' 'Almacenamiento' "Disco '$($d.FriendlyName)' en riesgo ($($d.HealthStatus))" 'Haz backup inmediato y ejecuta diagnostico del fabricante / CHKDSK.' 'chkdsk C: /scan'
+            }
+            if ($null -ne $readUnc -and [int]$readUnc -gt 0) {
+                Add-Alert 'HIGH' 'Almacenamiento' "Disco '$($d.FriendlyName)' tiene $readUnc errores de lectura no corregidos." 'chkdsk C: /scan'
+                Add-Rec 'CRITICAL' 'Almacenamiento' "Errores no corregidos en '$($d.FriendlyName)'" 'Respalda datos y revisa el disco (SMART/fabricante). Posible falla inminente.' 'chkdsk C: /scan'
+            }
+            if ($null -ne $wear -and [int]$wear -ge 90) {
+                Add-Alert 'MEDIUM' 'Almacenamiento' "SSD '$($d.FriendlyName)' con desgaste reportado $wear%." 'N/A'
+                Add-Rec 'OPTIMIZE' 'Almacenamiento' "SSD con alto desgaste ($wear%)" 'Planifica reemplazo y manten backups al día.' 'N/A'
             }
         }
         $script:DiskRows = $diskRows
@@ -1868,6 +2368,30 @@ try {
             }
         }
         $script:VolRows = $volRows
+
+        Write-SubStep "Buscando eventos de disco/controlador (ultimas 24h)..."
+        $diskEventRows = @()
+        try {
+            $sinceDisk = (Get-Date).AddHours(-24)
+            $diskEvents = Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2,3; StartTime=$sinceDisk } -MaxEvents 120 -ErrorAction SilentlyContinue |
+                Where-Object { $_.Id -in 7,51,55,129,153,154,157 -or $_.ProviderName -match 'disk|stor|ntfs|volsnap' }
+            foreach ($ev in @($diskEvents | Select-Object -First 20)) {
+                $msg = ($ev.Message -replace "\s+", ' ').Trim()
+                $diskEventRows += [PSCustomObject]@{
+                    Fecha   = $ev.TimeCreated.ToString('yyyy-MM-dd HH:mm')
+                    Nivel   = $ev.LevelDisplayName
+                    Origen  = $ev.ProviderName
+                    Id      = $ev.Id
+                    Mensaje = (Short-Text $msg 220)
+                }
+            }
+            $critDisk = @($diskEventRows | Where-Object { $_.Id -in 7,51,129,153,154,157 }).Count
+            if ($critDisk -gt 0) {
+                Add-Alert 'HIGH' 'Almacenamiento' "Se detectaron $critDisk evento(s) de disco/controlador (IDs 7/51/129/153/154/157) en las últimas 24h." 'chkdsk C: /scan'
+                Add-Rec 'CRITICAL' 'Almacenamiento' 'Errores de disco/controlador en eventos' 'Respalda datos y revisa salud del disco/cable/controlador (SMART, CHKDSK, fabricante).' 'chkdsk C: /scan'
+            }
+        } catch { }
+        $script:DiskEventRows = $diskEventRows
 
         Write-SubStep "Calculando espacio temporal/junk (solo calculo, no borra)..."
         $junkPaths = @(
@@ -2052,6 +2576,45 @@ try {
         $netDiag = (netsh interface ipv4 show interfaces 2>&1 | Out-String)
         $script:NetDiag = $netDiag
 
+        Write-SubStep "Comprobando perfil de red, DNS y proxy..."
+        try {
+            $profiles = Get-NetConnectionProfile -ErrorAction SilentlyContinue
+            foreach ($p in @($profiles)) {
+                $cat = [string]$p.NetworkCategory
+                $detail = "Alias=$($p.InterfaceAlias) | Categoria=$cat | IPv4=$($p.IPv4Connectivity) | IPv6=$($p.IPv6Connectivity)"
+                $script:IpRows += [PSCustomObject]@{ Alias = "Perfil: $($p.Name)"; IPv4 = $cat; IPv6 = $p.IPv6Connectivity; Gateway = ''; DNS = $detail; DHCP = '' }
+                if ($cat -eq 'Public') {
+                    Add-Rec 'INFO' 'Red' "Perfil de red Publico en '$($p.InterfaceAlias)'" 'Si es tu red de confianza, considera cambiar a Privado para facilitar compartir en LAN (solo en redes confiables).' 'Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private'
+                }
+            }
+        } catch { }
+
+        try {
+            $winhttp = (netsh winhttp show proxy 2>&1 | Out-String)
+            $proxyLine = ($winhttp -split "`n" | Where-Object { $_ -match 'Proxy Server|Direct access|Acceso directo' } | Select-Object -First 1)
+            if ($proxyLine) { $script:NetDiag += "`nWinHTTP Proxy: $($proxyLine.Trim())" }
+            if ($winhttp -match 'Proxy Server' -and $winhttp -notmatch 'Direct access') {
+                Add-Alert 'MEDIUM' 'Red' "Proxy WinHTTP configurado: $($proxyLine.Trim())"
+            }
+        } catch { }
+
+        try {
+            $inet = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+            if ($inet -and $inet.ProxyEnable -eq 1) {
+                $script:NetDiag += "`nProxy usuario: $($inet.ProxyServer)"
+                Add-Alert 'MEDIUM' 'Red' "Proxy de usuario habilitado: $($inet.ProxyServer)"
+            }
+        } catch { }
+
+        # Test DNS rapido (no bloqueante largo)
+        try {
+            $dnsTest = Resolve-DnsName -Name 'www.microsoft.com' -Type A -ErrorAction Stop | Select-Object -First 1
+            if ($dnsTest) { $script:NetDiag += "`nDNS test: OK (www.microsoft.com resolvio)" }
+        } catch {
+            Add-Alert 'HIGH' 'Red' "Fallo de resolucion DNS para www.microsoft.com: $($_.Exception.Message)" 'ipconfig /flushdns'
+            Add-Rec 'CRITICAL' 'Red' 'DNS no resuelve' 'Revisa DNS del adaptador, prueba 1.1.1.1/8.8.8.8, o ejecuta ipconfig /flushdns.' 'ipconfig /flushdns'
+        }
+
         # Prueba de estabilidad configurable
         $script:LinkRows = @()
         $script:KpiNetStatus = 'Omitido'
@@ -2222,6 +2785,41 @@ try {
                 Add-Alert 'MEDIUM' 'Windows Update' "La ultima actualizacion (hotfix) registrada tiene $days dias." 'UsoCliente'
                 Add-Rec 'OPTIMIZE' 'Actualizaciones' "Ultima actualizacion hace $days dias" 'Busca e instala actualizaciones de Windows pendientes.' 'start ms-settings:windowsupdate'
             }
+        }
+
+        Write-SubStep "Comprobando servicio Windows Update y políticas básicas..."
+        try {
+            $wua = Get-Service -Name wuauserv -ErrorAction SilentlyContinue
+            if ($wua) {
+                $status = [string]$wua.Status
+                $start = [string]$wua.StartType
+                $script:UpdateRows += [PSCustomObject]@{ KB = 'Servicio wuauserv'; Instalado = $status; Por = "Inicio: $start"; Tipo = 'Estado Windows Update' }
+                if ($wua.Status -ne 'Running' -and $wua.StartType -eq 'Disabled') {
+                    Add-Alert 'MEDIUM' 'Windows Update' 'El servicio Windows Update (wuauserv) esta deshabilitado.' 'Set-Service -Name wuauserv -StartupType Manual; Start-Service wuauserv'
+                    Add-Rec 'OPTIMIZE' 'Actualizaciones' 'Servicio Windows Update deshabilitado' 'Habilita wuauserv para recibir parches de seguridad.' 'Set-Service -Name wuauserv -StartupType Manual; Start-Service wuauserv'
+                }
+            }
+        } catch { }
+
+        Write-SubStep "Buscando actualizaciones pendientes (Windows Update API)..."
+        try {
+            $session = New-Object -ComObject Microsoft.Update.Session
+            $searcher = $session.CreateUpdateSearcher()
+            $result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+            $pendingCount = 0
+            try { $pendingCount = [int]$result.Updates.Count } catch { $pendingCount = 0 }
+            $pendingTitles = @()
+            for ($i=0; $i -lt $pendingCount -and $i -lt 8; $i++) {
+                try { $pendingTitles += [string]$result.Updates.Item($i).Title } catch { }
+            }
+            $detail = if ($pendingTitles.Count -gt 0) { ($pendingTitles -join ' | ') } else { 'Sin títulos disponibles' }
+            $script:UpdateRows += [PSCustomObject]@{ KB = 'Pendientes (WU API)'; Instalado = "$pendingCount pendiente(s)"; Por = 'Windows Update'; Tipo = $detail }
+            if ($pendingCount -gt 0) {
+                Add-Alert 'MEDIUM' 'Windows Update' "Hay $pendingCount actualizacion(es) pendiente(s) según Windows Update." 'start ms-settings:windowsupdate'
+                Add-Rec 'OPTIMIZE' 'Actualizaciones' "$pendingCount actualizacion(es) pendiente(s)" 'Instala actualizaciones pendientes desde Windows Update.' 'start ms-settings:windowsupdate'
+            }
+        } catch {
+            $script:UpdateRows += [PSCustomObject]@{ KB = 'Pendientes (WU API)'; Instalado = 'No disponible'; Por = 'Windows Update'; Tipo = "No se pudo consultar: $($_.Exception.Message)" }
         }
 
         Write-SubStep "Leyendo variables PATH..."
@@ -2495,6 +3093,51 @@ try {
 
         return [pscustomobject]@{ Status='OK'; Warning=$false; Note="Tareas no-MS: $($taskRows.Count) | Shares: $($shareRows.Count) | Hosts: $($hostsRows.Count)" }
     }
+    function Invoke-DeepCommand([string]$File, [string]$Args, [int]$TimeoutSec) {
+        $out = ''
+        try {
+            $tmpOut = Join-Path $env:TEMP ("pcdiag_cmd_" + [guid]::NewGuid().ToString('N') + ".txt")
+            $p = Start-Process -FilePath $File -ArgumentList $Args -NoNewWindow -PassThru -RedirectStandardOutput $tmpOut -ErrorAction Stop
+            $ok = $p.WaitForExit($TimeoutSec * 1000)
+            if (-not $ok) {
+                try { $p.Kill() } catch { }
+                $out = "[TIMEOUT] El comando excedió ${TimeoutSec}s: $File $Args"
+            } else {
+                try { $out = Get-Content -LiteralPath $tmpOut -Raw -ErrorAction SilentlyContinue } catch { $out = '' }
+            }
+            Remove-Item -LiteralPath $tmpOut -Force -ErrorAction SilentlyContinue
+        } catch {
+            $out = "Error ejecutando $File ${Args}: $($_.Exception.Message)"
+        }
+        return [string]$out
+    }
+
+    function Invoke-Module-Deep {
+        $rows = @()
+
+        Write-SubStep "Consultando estado del almacén de componentes (DISM /CheckHealth)..."
+        $dism = Invoke-DeepCommand -File 'dism.exe' -Args '/Online /Cleanup-Image /CheckHealth' -TimeoutSec 180
+        $dismStatus = 'N/A'
+        if ($dism -match 'No component store corruption detected') { $dismStatus = 'OK (sin corrupción detectada)' }
+        elseif ($dism -match 'The component store is repairable') { $dismStatus = 'Reparable'; Add-Alert 'HIGH' 'Sistema' 'DISM detectó corrupción reparable en el almacén de componentes.' 'DISM /Online /Cleanup-Image /RestoreHealth'; Add-Rec 'CRITICAL' 'Sistema' 'Almacén de componentes corrupto (reparable)' 'Ejecuta DISM RestoreHealth y luego SFC.' 'DISM /Online /Cleanup-Image /RestoreHealth' }
+        elseif ($dism -match 'corruption') { $dismStatus = 'Posible corrupción'; Add-Alert 'MEDIUM' 'Sistema' "DISM reportó posible corrupción de componentes." 'DISM /Online /Cleanup-Image /RestoreHealth' }
+        elseif ($dism -match '^\[TIMEOUT\]') { $dismStatus = 'Timeout'; Add-Alert 'MEDIUM' 'Sistema' 'DISM CheckHealth excedió el tiempo límite (180s).' 'DISM /Online /Cleanup-Image /CheckHealth' }
+        $rows += [PSCustomObject]@{ Comprobacion = 'DISM CheckHealth'; Estado = $dismStatus; Detalle = (($dism -split "`n" | Where-Object { $_ -match 'Version|Image|corruption|No component|TIMEOUT|Error' } | Select-Object -First 6) -join ' | ').Trim() }
+        $script:DeepDismOutput = $dism
+
+        Write-SubStep "Ejecutando SFC /VerifyOnly (puede tardar)..."
+        $sfc = Invoke-DeepCommand -File 'sfc.exe' -Args '/verifyonly' -TimeoutSec 300
+        $sfcStatus = 'N/A'
+        if ($sfc -match 'did not find any integrity violations') { $sfcStatus = 'OK (sin violaciones de integridad)' }
+        elseif ($sfc -match 'found integrity violations') { $sfcStatus = 'Violaciones detectadas'; Add-Alert 'HIGH' 'Sistema' 'SFC detectó violaciones de integridad en archivos del sistema.' 'sfc /scannow'; Add-Rec 'CRITICAL' 'Sistema' 'SFC encontró violaciones de integridad' 'Ejecuta sfc /scannow (como administrador) para reparar archivos del sistema.' 'sfc /scannow' }
+        elseif ($sfc -match 'could not perform') { $sfcStatus = 'No se pudo completar'; Add-Alert 'MEDIUM' 'Sistema' 'SFC no pudo completar la verificación.' 'sfc /scannow' }
+        elseif ($sfc -match '^\[TIMEOUT\]') { $sfcStatus = 'Timeout'; Add-Alert 'MEDIUM' 'Sistema' 'SFC /VerifyOnly excedió el tiempo límite (300s).' 'sfc /verifyonly' }
+        $rows += [PSCustomObject]@{ Comprobacion = 'SFC VerifyOnly'; Estado = $sfcStatus; Detalle = (($sfc -split "`n" | Where-Object { $_ -match 'Verification|violation|could not|integrity|Resource Protection|TIMEOUT|Error' } | Select-Object -First 6) -join ' | ').Trim() }
+        $script:DeepSfcOutput = $sfc
+
+        $script:DeepRows = $rows
+        return [pscustomobject]@{ Status= (if ($dismStatus -match 'Reparable|corrupción|Timeout' -or $sfcStatus -match 'Violaciones|Timeout') { 'WARN' } else { 'OK' }); Warning=($dismStatus -match 'Reparable|corrupción|Timeout' -or $sfcStatus -match 'Violaciones|Timeout'); Note="DISM: $dismStatus | SFC: $sfcStatus" }
+    }
     # ---------------------------
     # Scoring / resumen
     # ---------------------------
@@ -2577,7 +3220,26 @@ try {
         $generated = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
         $duration = [Math]::Round(((Get-Date)-$script:StartTime).TotalSeconds, 1)
         $gw = if ($script:DefaultGateway) { $script:DefaultGateway } else { 'N/A' }
-        $skippedHtml = if ($SkippedModules.Count -gt 0) { "<span class='meta-warn'>Omitidos: $(Esc ($SkippedModules -join ', '))</span>" } else { "<span class='meta-ok'>Todos los modulos ejecutados</span>" }
+        $skip = @{}
+        foreach ($n in @($SkippedModules)) { if ($n) { $skip[[string]$n] = $true } }
+        $skippedCount = @($SkippedModules).Count
+        $skippedHtml = if ($skippedCount -gt 0) { "<span class='meta-warn'>Vista esencial (modulos omitidos: $skippedCount)</span>" } else { "<span class='meta-ok'>Todos los modulos ejecutados</span>" }
+        $showSystem      = -not ($skip.ContainsKey('Sistema, BIOS y sensores termicos'))
+        $showLicenses    = -not ($skip.ContainsKey('Licencias y activacion'))
+        $showSecurity    = -not ($skip.ContainsKey('Seguridad y vulnerabilidades'))
+        $showTelemetry   = -not ($skip.ContainsKey('Telemetria, privacidad y servicios'))
+        $showHardware    = -not ($skip.ContainsKey('CPU, RAM, pagefile y GPU'))
+        $showDrivers     = -not ($skip.ContainsKey('Drivers y errores de dispositivos'))
+        $showStorage     = -not ($skip.ContainsKey('Discos, SMART, TRIM y limpieza'))
+        $showNetwork     = -not ($skip.ContainsKey('Red, Wi-Fi y prueba de estabilidad'))
+        $showPorts       = -not ($skip.ContainsKey('Puertos y conexiones activas'))
+        $showProcesses   = -not ($skip.ContainsKey('Procesos, inicio y servicios'))
+        $showAccounts    = -not ($skip.ContainsKey('Usuarios, admins, updates y PATH'))
+        $showPower       = -not ($skip.ContainsKey('Energia, bateria, dumps y crashes'))
+        $showEvents      = -not ($skip.ContainsKey('Eventos criticos y reinicio pendiente'))
+        $showPersistence = -not ($skip.ContainsKey('Tareas programadas, shares y hosts'))
+        $showPrograms    = -not ($skip.ContainsKey('Inventario de programas'))
+        $showDeep        = -not ($skip.ContainsKey('Diagnostico profundo (SFC/DISM) [LENTO]'))
         $profile = Esc $script:Config.ProfileName
         $hostName = Esc $script:HostName
         $user = Esc $script:UserName
@@ -2618,8 +3280,9 @@ try {
         )
         $pnpHtml = Render-Table $script:PnpErr @('Dispositivo','Estado','Issue','Fix','HardwareID','Link') 'No se detectaron dispositivos con errores.' $drvActions
 
-        $diskHtml = Render-Table $script:DiskRows @('Disco','Tipo','Bus','Tamano','Salud','Temp','ErroresLec','Desgaste','HorasEnc','Motivo') 'Sin datos de discos.'
+        $diskHtml = Render-Table $script:DiskRows @('Disco','Tipo','Bus','Tamano','Salud','Temp','ErroresLec','LecNoCorr','ErroresEsc','Desgaste','HorasEnc','Motivo') 'Sin datos de discos.'
         $volHtml = Render-Table $script:VolRows @('Letra','Etiqueta','FileSystem','Tamano_GB','Libre_GB','Usado_Pct','Salud','TRIM') 'Sin volumenes.'
+        $diskEventsHtml = Render-Table $script:DiskEventRows @('Fecha','Nivel','Origen','Id','Mensaje') 'Sin eventos de disco/controlador relevantes en el periodo.'
         $junkHtml = "<p class='muted'>Total estimado: $($script:TotalJunkMB) MB (solo calculo, no se borro nada).</p>" + (Render-Table $script:JunkRows @('Categoria','Ruta','Tamano_MB','Accion') 'Sin datos.')
 
         $adaptersHtml = Render-Table $script:AdapterRows @('Nombre','Interfaz','Estado','LinkMbps','MAC') 'Sin adaptadores.'
@@ -2687,6 +3350,34 @@ try {
           plug   = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 3v4M15 3v4M7 7h10v5a5 5 0 0 1-10 0V7zM12 17v4"/></svg>'
           bug    = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 7V6a4 4 0 1 1 8 0v1M7 9h10v7a5 5 0 0 1-10 0V9zM4 13h3M17 13h3M5 7l2 2M19 7l-2 2M5 20l2-2M19 20l-2-2"/></svg>'
         }
+        $navLinks = @()
+        $navLinks += "      <a href='#sec-resumen'>$($ico.info) Resumen</a>"
+        $navLinks += "      <a href='#sec-alertas'>$($ico.alert) Alertas ($($script:Alerts.Count))</a>"
+        $navLinks += "      <a href='#sec-recs'>$($ico.check) Recomendaciones ($($script:Recommendations.Count))</a>"
+        if ($showSystem)      { $navLinks += "      <a href='#sec-sistema'>$($ico.cpu) Sistema / BIOS</a>" }
+        if ($showLicenses)    { $navLinks += "      <a href='#sec-licencias'>$($ico.key) Licencias</a>" }
+        if ($showSecurity)    { $navLinks += "      <a href='#sec-seguridad'>$($ico.shield) Seguridad</a>" }
+        if ($showTelemetry)   { $navLinks += "      <a href='#sec-privacidad'>$($ico.user) Privacidad / Servicios</a>" }
+        if ($showHardware)    { $navLinks += "      <a href='#sec-hardware'>$($ico.cpu) Hardware</a>" }
+        if ($showDrivers)     { $navLinks += "      <a href='#sec-drivers'>$($ico.tool) Drivers / PnP</a>" }
+        if ($showStorage)     { $navLinks += "      <a href='#sec-storage'>$($ico.disk) Discos / Almacenamiento</a>" }
+        if ($showNetwork)     { $navLinks += "      <a href='#sec-red'>$($ico.net) Red / Ping</a>" }
+        if ($showPorts)       { $navLinks += "      <a href='#sec-puertos'>$($ico.plug) Puertos / Conexiones</a>" }
+        if ($showProcesses)   { $navLinks += "      <a href='#sec-procesos'>$($ico.proc) Procesos / Inicio</a>" }
+        if ($showAccounts)    { $navLinks += "      <a href='#sec-cuentas'>$($ico.user) Cuentas / Updates</a>" }
+        if ($showPower)       { $navLinks += "      <a href='#sec-energia'>$($ico.bolt) Energia / Bateria / Dumps</a>" }
+        if ($showEvents)      { $navLinks += "      <a href='#sec-eventos'>$($ico.clock) Eventos / Reinicio</a>" }
+        if ($showPersistence) { $navLinks += "      <a href='#sec-persistencia'>$($ico.bug) Tareas / Shares / Hosts</a>" }
+        if ($showPrograms)    { $navLinks += "      <a href='#sec-programas'>$($ico.doc) Programas</a>" }
+        if ($showDeep)        { $navLinks += "      <a href='#sec-deep'>$($ico.tool) Diagnostico profundo</a>" }
+        $navLinks += "      <a href='#sec-config'>$($ico.tool) Config / Ejecucion</a>"
+        $navHtml = $navLinks -join "`n"
+
+        $kpiTempCard = if ($showSystem) { "<div class='kpi' style='--k:$tempColor' onclick=`"jumpTo('sec-sistema')`"><div class='kpi-head'><div class='kpi-label'>Temperatura max</div><div class='kpi-icon'>$($ico.temp)</div></div><div class='kpi-value'>$kpiTemp</div><div class='kpi-sub'>Sensores ACPI/termicos</div></div>" } else { "" }
+        $kpiRamCard  = if ($showHardware) { "<div class='kpi' style='--k:$ramColor' onclick=`"jumpTo('sec-hardware')`"><div class='kpi-head'><div class='kpi-label'>Uso de RAM</div><div class='kpi-icon'>$($ico.cpu)</div></div><div class='kpi-value'>$($script:RamUsedPct)%</div><div class='kpi-sub'>$($script:RamUsedGB) / $($script:RamTotalGB) GB</div></div>" } else { "" }
+        $kpiNetCard  = if ($showNetwork) { "<div class='kpi' style='--k:$($script:KpiNetColor)' onclick=`"jumpTo('sec-red')`"><div class='kpi-head'><div class='kpi-label'>Red / Ping</div><div class='kpi-icon'>$($ico.net)</div></div><div class='kpi-value'>$($script:KpiNetStatus)</div><div class='kpi-sub'>Gateway: $(Esc $gw)</div></div>" } else { "" }
+        $kpiBatCard  = if ($showPower) { "<div class='kpi' style='--k:$($script:KpiBatColor)' onclick=`"jumpTo('sec-energia')`"><div class='kpi-head'><div class='kpi-label'>Bateria</div><div class='kpi-icon'>$($ico.bolt)</div></div><div class='kpi-value'>$($script:KpiBattery)</div><div class='kpi-sub'>Salud estimada</div></div>" } else { "" }
+
         $html = @"
 <!DOCTYPE html>
 <html lang="es" data-theme="dark">
@@ -2759,7 +3450,7 @@ try {
   .ai-panel.expanded .ai-col-setup { display:none; }
   .ai-panel.expanded .ai-grid { grid-template-columns: 1fr; }
   .ai-panel.expanded .ai-response { height:calc(100vh - 210px); max-height:calc(100vh - 200px); }
-  .ai-row { display:grid; gap:6px; }
+  .ai-row { display: flex; gap:6px; flex-direction: column; }
   .ai-row.grow { height:100%; }
   .ai-row label { font-size:12px; color:var(--muted); font-weight:700; letter-spacing:.2px; }
   .ai-row input, .ai-row select, .ai-row textarea { width:100%; background:var(--bg2); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-size:13px; font-family:inherit; }
@@ -2767,7 +3458,7 @@ try {
   .ai-row textarea { min-height:110px; resize:vertical; line-height:1.5; }
   .ai-actions { display:flex; flex-wrap:wrap; gap:8px; }
   .ai-status { font-size:12px; color:var(--muted); padding:10px 12px; background:var(--bg2); border:1px solid var(--border); border-radius:10px; white-space:pre-wrap; }
-  .ai-response { background:var(--bg2); border:1px solid var(--border); border-radius:12px; padding:20px 22px; overflow:auto; font-size:14.5px; line-height:1.75; }
+  .ai-response { background:var(--bg2); border:1px solid var(--border); border-radius:12px; padding:20px 22px; overflow:auto; font-size:14.5px; line-height:1.75; min-height: 70vh;}
   .ai-response h1,.ai-response h2,.ai-response h3,.ai-response h4 { margin:18px 0 8px; color:var(--text); line-height:1.3; }
   .ai-response h1 { font-size:22px; } .ai-response h2 { font-size:19px; } .ai-response h3 { font-size:16.5px; } .ai-response h4 { font-size:15px; }
   .ai-response h1:first-child,.ai-response h2:first-child,.ai-response h3:first-child { margin-top:0; }
@@ -2886,25 +3577,7 @@ try {
       <div class="brand-sub" style="margin-top:8px;"><span class="pill-dot" style="background:$scoreColor"></span>Score: <strong style="color:$scoreColor">$scoreVal/100</strong> ($scoreLabel)</div>
     </div>
     <nav class="nav" id="nav">
-      <a href="#sec-resumen">$($ico.info) Resumen</a>
-      <a href="#sec-alertas">$($ico.alert) Alertas ($($script:Alerts.Count))</a>
-      <a href="#sec-recs">$($ico.check) Recomendaciones ($($script:Recommendations.Count))</a>
-      <a href="#sec-sistema">$($ico.cpu) Sistema / BIOS</a>
-      <a href="#sec-licencias">$($ico.key) Licencias</a>
-      <a href="#sec-seguridad">$($ico.shield) Seguridad</a>
-      <a href="#sec-privacidad">$($ico.user) Privacidad / Servicios</a>
-      <a href="#sec-hardware">$($ico.cpu) Hardware</a>
-      <a href="#sec-drivers">$($ico.tool) Drivers / PnP</a>
-      <a href="#sec-storage">$($ico.disk) Discos / Almacenamiento</a>
-      <a href="#sec-red">$($ico.net) Red / Ping</a>
-      <a href="#sec-puertos">$($ico.plug) Puertos / Conexiones</a>
-      <a href="#sec-procesos">$($ico.proc) Procesos / Inicio</a>
-      <a href="#sec-cuentas">$($ico.user) Cuentas / Updates</a>
-      <a href="#sec-energia">$($ico.bolt) Energia / Bateria / Dumps</a>
-      <a href="#sec-eventos">$($ico.clock) Eventos / Reinicio</a>
-      <a href="#sec-persistencia">$($ico.bug) Tareas / Shares / Hosts</a>
-      <a href="#sec-programas">$($ico.doc) Programas</a>
-      <a href="#sec-config">$($ico.tool) Config / Ejecucion</a>
+$navHtml
     </nav>
   </aside>
 
@@ -2942,26 +3615,10 @@ try {
         <div class="kpi-value">$($script:Alerts.Count)</div>
         <div class="kpi-sub">HIGH: $highCount | MED: $medCount | LOW: $lowCount</div>
       </div>
-      <div class="kpi" style="--k:$tempColor" onclick="jumpTo('sec-sistema')">
-        <div class="kpi-head"><div class="kpi-label">Temperatura max</div><div class="kpi-icon">$($ico.temp)</div></div>
-        <div class="kpi-value">$kpiTemp</div>
-        <div class="kpi-sub">Sensores ACPI/termicos</div>
-      </div>
-      <div class="kpi" style="--k:$ramColor" onclick="jumpTo('sec-hardware')">
-        <div class="kpi-head"><div class="kpi-label">Uso de RAM</div><div class="kpi-icon">$($ico.cpu)</div></div>
-        <div class="kpi-value">$($script:RamUsedPct)%</div>
-        <div class="kpi-sub">$($script:RamUsedGB) / $($script:RamTotalGB) GB</div>
-      </div>
-      <div class="kpi" style="--k:$($script:KpiNetColor)" onclick="jumpTo('sec-red')">
-        <div class="kpi-head"><div class="kpi-label">Red / Ping</div><div class="kpi-icon">$($ico.net)</div></div>
-        <div class="kpi-value">$($script:KpiNetStatus)</div>
-        <div class="kpi-sub">Gateway: $(Esc $gw)</div>
-      </div>
-      <div class="kpi" style="--k:$($script:KpiBatColor)" onclick="jumpTo('sec-energia')">
-        <div class="kpi-head"><div class="kpi-label">Bateria</div><div class="kpi-icon">$($ico.bolt)</div></div>
-        <div class="kpi-value">$($script:KpiBattery)</div>
-        <div class="kpi-sub">Salud estimada</div>
-      </div>
+      $kpiTempCard
+      $kpiRamCard
+      $kpiNetCard
+      $kpiBatCard
     </div>
 
     <div class="toolbar">
@@ -2999,6 +3656,10 @@ try {
       </div>
     </section>
 
+"@
+        if ($showSystem) {
+            $html += @"
+
     <section class="section" id="sec-sistema">
       <div class="sec-hdr" onclick="toggleSection('sec-sistema')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-sistema">&#9660;</span><div class="sec-icon">$($ico.cpu)</div><h2>Sistema, BIOS y termicas</h2><span class="sec-count">info</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-sistema')">Copiar</button></div></div>
       <div class="sec-body" id="body-sec-sistema">
@@ -3007,6 +3668,14 @@ try {
         $tempsHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showLicenses) {
+            $html += @"
 
     <section class="section" id="sec-licencias">
       <div class="sec-hdr" onclick="toggleSection('sec-licencias')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-licencias">&#9660;</span><div class="sec-icon">$($ico.key)</div><h2>Licencias y activacion</h2><span class="sec-count">$($script:LicenseRows.Count)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-licencias')">Copiar</button></div></div>
@@ -3015,6 +3684,14 @@ try {
         $licHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showSecurity) {
+            $html += @"
 
     <section class="section" id="sec-seguridad">
       <div class="sec-hdr" onclick="toggleSection('sec-seguridad')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-seguridad">&#9660;</span><div class="sec-icon">$($ico.shield)</div><h2>Seguridad y vulnerabilidades</h2><span class="sec-count">$($script:SecRows.Count)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-seguridad')">Copiar</button></div></div>
@@ -3026,6 +3703,14 @@ try {
         $fwRulesHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showTelemetry) {
+            $html += @"
 
     <section class="section" id="sec-privacidad">
       <div class="sec-hdr" onclick="toggleSection('sec-privacidad')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-privacidad">&#9660;</span><div class="sec-icon">$($ico.user)</div><h2>Telemetria, privacidad y servicios</h2><span class="sec-count">$($script:TelemetryRows.Count)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-privacidad')">Copiar</button></div></div>
@@ -3038,6 +3723,14 @@ try {
         $privHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showHardware) {
+            $html += @"
 
     <section class="section" id="sec-hardware">
       <div class="sec-hdr" onclick="toggleSection('sec-hardware')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-hardware">&#9660;</span><div class="sec-icon">$($ico.cpu)</div><h2>CPU, RAM, pagefile y GPU</h2><span class="sec-count">$($script:RamUsedPct)% RAM</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-hardware')">Copiar</button></div></div>
@@ -3052,6 +3745,14 @@ try {
         $gpuHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showDrivers) {
+            $html += @"
 
     <section class="section" id="sec-drivers">
       <div class="sec-hdr" onclick="toggleSection('sec-drivers')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-drivers">&#9660;</span><div class="sec-icon">$($ico.tool)</div><h2>Drivers y dispositivos (PnP)</h2><span class="sec-count">$($script:PnpErr.Count) errores</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-drivers')">Copiar</button></div></div>
@@ -3059,6 +3760,14 @@ try {
         $pnpHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showStorage) {
+            $html += @"
 
     <section class="section" id="sec-storage">
       <div class="sec-hdr" onclick="toggleSection('sec-storage')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-storage">&#9660;</span><div class="sec-icon">$($ico.disk)</div><h2>Discos, SMART, volumenes y limpieza</h2><span class="sec-count">$($script:DiskRows.Count) discos</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-storage')">Copiar</button></div></div>
@@ -3067,10 +3776,20 @@ try {
         $diskHtml
         <h3 style="margin:14px 0 8px;font-size:13px;color:var(--accent);">Volumenes</h3>
         $volHtml
+        <h3 style="margin:14px 0 8px;font-size:13px;color:var(--accent);">Eventos de disco/controlador (ultimas 24h)</h3>
+        $diskEventsHtml
         <h3 style="margin:14px 0 8px;font-size:13px;color:var(--accent);">Espacio temporal (estimado)</h3>
         $junkHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showNetwork) {
+            $html += @"
 
     <section class="section" id="sec-red">
       <div class="sec-hdr" onclick="toggleSection('sec-red')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-red">&#9660;</span><div class="sec-icon">$($ico.net)</div><h2>Red, Wi-Fi y estabilidad (ping)</h2><span class="sec-count">$($script:KpiNetStatus)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-red')">Copiar</button></div></div>
@@ -3089,6 +3808,14 @@ try {
         <details><summary>Ver salida netsh (interfaces IPv4)</summary><pre>$netDiagEsc</pre></details>
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showPorts) {
+            $html += @"
 
     <section class="section" id="sec-puertos">
       <div class="sec-hdr" onclick="toggleSection('sec-puertos')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-puertos">&#9660;</span><div class="sec-icon">$($ico.plug)</div><h2>Puertos y conexiones</h2><span class="sec-count">$($script:ListenRows.Count) listen</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-puertos')">Copiar</button></div></div>
@@ -3099,6 +3826,14 @@ try {
         $estHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showProcesses) {
+            $html += @"
 
     <section class="section" id="sec-procesos">
       <div class="sec-hdr" onclick="toggleSection('sec-procesos')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-procesos">&#9660;</span><div class="sec-icon">$($ico.proc)</div><h2>Procesos, inicio y servicios</h2><span class="sec-count">$($script:TopProc.Count) top</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-procesos')">Copiar</button></div></div>
@@ -3111,6 +3846,14 @@ try {
         $svcHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showAccounts) {
+            $html += @"
 
     <section class="section" id="sec-cuentas">
       <div class="sec-hdr" onclick="toggleSection('sec-cuentas')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-cuentas">&#9660;</span><div class="sec-icon">$($ico.user)</div><h2>Usuarios, administradores, updates y PATH</h2><span class="sec-count">$($script:LocalUsers.Count) usuarios</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-cuentas')">Copiar</button></div></div>
@@ -3127,6 +3870,14 @@ try {
         <details><summary>Ver PATH sistema</summary><pre>$pathSysEsc</pre></details>
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showPower) {
+            $html += @"
 
     <section class="section" id="sec-energia">
       <div class="sec-hdr" onclick="toggleSection('sec-energia')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-energia">&#9660;</span><div class="sec-icon">$($ico.bolt)</div><h2>Energia, bateria, dumps y crashes</h2><span class="sec-count">bat: $($script:KpiBattery)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-energia')">Copiar</button></div></div>
@@ -3143,6 +3894,14 @@ try {
         $werHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showEvents) {
+            $html += @"
 
     <section class="section" id="sec-eventos">
       <div class="sec-hdr" onclick="toggleSection('sec-eventos')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-eventos">&#9660;</span><div class="sec-icon">$($ico.clock)</div><h2>Eventos criticos y reinicio pendiente</h2><span class="sec-count">$($script:EventErrorRows.Count) eventos</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-eventos')">Copiar</button></div></div>
@@ -3153,6 +3912,14 @@ try {
         $eventsHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showPersistence) {
+            $html += @"
 
     <section class="section" id="sec-persistencia">
       <div class="sec-hdr" onclick="toggleSection('sec-persistencia')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-persistencia">&#9660;</span><div class="sec-icon">$($ico.bug)</div><h2>Tareas programadas, shares, proxy y hosts</h2><span class="sec-count">$($script:ScheduledRows.Count) tareas</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-persistencia')">Copiar</button></div></div>
@@ -3167,6 +3934,14 @@ try {
         $hostsHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showPrograms) {
+            $html += @"
 
     <section class="section" id="sec-programas">
       <div class="sec-hdr" onclick="toggleSection('sec-programas')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-programas">&#9660;</span><div class="sec-icon">$($ico.doc)</div><h2>Programas instalados</h2><span class="sec-count">$($script:ProgRows.Count)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-programas')">Copiar</button></div></div>
@@ -3174,6 +3949,28 @@ try {
         $progHtml
       </div>
     </section>
+"@
+        }
+        if ($showDeep) {
+            $deepHtml = Render-Table $script:DeepRows @('Comprobacion','Estado','Detalle') 'Modulo profundo no ejecutado (desactivado por defecto).'
+            $dismPre = Esc $script:DeepDismOutput
+            $sfcPre  = Esc $script:DeepSfcOutput
+            $html += @"
+
+    <section class="section" id="sec-deep">
+      <div class="sec-hdr" onclick="toggleSection('sec-deep')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-deep">&#9660;</span><div class="sec-icon">$($ico.tool)</div><h2>Diagnostico profundo (SFC/DISM)</h2><span class="sec-count">lento</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-deep')">Copiar</button></div></div>
+      <div class="sec-body" id="body-sec-deep">
+        <div class="note">Modulo opcional (desactivado por defecto). Ejecuta verificaciones de integridad del sistema en modo lectura/verificacion.</div>
+        $deepHtml
+        <h3 style="margin:14px 0 8px;font-size:13px;color:var(--accent);">DISM /CheckHealth (salida)</h3>
+        <pre style="white-space:pre-wrap;font-size:11px;background:var(--bg2);padding:10px;border-radius:8px;border:1px solid var(--border);max-height:260px;overflow:auto;">$dismPre</pre>
+        <h3 style="margin:14px 0 8px;font-size:13px;color:var(--accent);">SFC /VerifyOnly (salida)</h3>
+        <pre style="white-space:pre-wrap;font-size:11px;background:var(--bg2);padding:10px;border-radius:8px;border:1px solid var(--border);max-height:260px;overflow:auto;">$sfcPre</pre>
+      </div>
+    </section>
+"@
+        }
+        $html += @"
 
     <section class="section" id="sec-config">
       <div class="sec-hdr" onclick="toggleSection('sec-config')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-config">&#9660;</span><div class="sec-icon">$($ico.tool)</div><h2>Configuracion y ejecucion</h2><span class="sec-count">meta</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-config')">Copiar</button></div></div>
@@ -3362,6 +4159,28 @@ try {
     try { document.execCommand('copy'); } catch(e) {}
     document.body.removeChild(ta);
   }
+  function copyCmd(btn) {
+    var text = '';
+    if (btn) {
+      text = btn.getAttribute('data-cmd') || btn.getAttribute('data-copy') || (btn.dataset ? (btn.dataset.cmd || btn.dataset.copy || '') : '');
+      if (!text) {
+        var tr = btn.closest ? btn.closest('tr') : null;
+        if (tr) {
+          var code = tr.querySelector('code');
+          if (code) text = code.innerText || code.textContent || '';
+        }
+      }
+    }
+    if (!text) return;
+    copyText(text);
+    if (btn && btn.classList) {
+      var old = btn.textContent;
+      btn.textContent = 'Copiado';
+      btn.classList.add('copied');
+      setTimeout(function(){ btn.textContent = old; btn.classList.remove('copied'); }, 1200);
+    }
+  }
+  function copyFix(btn) { copyCmd(btn); }
 
   function tableToMarkdown(table) {
     var rows = Array.from(table.querySelectorAll('tr')).filter(function(r){ return r.style.display !== 'none'; });
@@ -3800,7 +4619,7 @@ try {
         $script:SecRows = @(); $script:CustomRoots = @(); $script:FwAllowRules = @()
         $script:TelemetryRows = @(); $script:CoreSvcRows = @(); $script:PrivacyRows = @()
         $script:CpuRows = @(); $script:RamRows = @(); $script:PagefileRows = @(); $script:GpuRows = @()
-        $script:PnpErr = @(); $script:DiskRows = @(); $script:VolRows = @(); $script:JunkRows = @(); $script:TotalJunkMB = 0
+        $script:PnpErr = @(); $script:DiskRows = @(); $script:DiskEventRows = @(); $script:VolRows = @(); $script:JunkRows = @(); $script:TotalJunkMB = 0
         $script:AdapterRows = @(); $script:IpRows = @(); $script:RouteRows = @(); $script:WifiProfiles = @(); $script:NetDiag = ''
         $script:LinkRows = @(); $script:KpiNetStatus = 'N/A'; $script:KpiNetColor = '#64748b'
         $script:ListenRows = @(); $script:EstRows = @(); $script:TopProc = @(); $script:StartupRows = @(); $script:SvcRows = @()
@@ -3808,6 +4627,7 @@ try {
         $script:PowerRows = @(); $script:BatSummaryRows = @(); $script:BatHtmlPath=''; $script:KpiBattery='N/A'; $script:KpiBatColor='#64748b'; $script:MemDiagRows=@()
         $script:DumpRows = @(); $script:CrashRows = @(); $script:EventErrorRows = @(); $script:ProgRows = @()
         $script:ScheduledRows = @(); $script:ShareRows = @(); $script:HostsRows = @(); $script:ProxyRows = @(); $script:PendingRebootRows = @()
+        $script:DeepRows = @(); $script:DeepDismOutput = ''; $script:DeepSfcOutput = ''
 
         # Preparar lista de modulos activos
         $selected = @($script:Modules | Where-Object { $_.Enabled })
@@ -3861,6 +4681,7 @@ try {
                 'programs'    { $result = Invoke-Step -Index $index -Total $total -Name $name -Action { Invoke-Module-Programs } }
                 'events'      { $result = Invoke-Step -Index $index -Total $total -Name $name -Action { Invoke-Module-Events } }
                 'persistence' { $result = Invoke-Step -Index $index -Total $total -Name $name -Action { Invoke-Module-Persistence } }
+                'deep'        { $result = Invoke-Step -Index $index -Total $total -Name $name -Action { Invoke-Module-Deep } }
                 default       { $result = Invoke-Step -Index $index -Total $total -Name $name -Action { return [pscustomobject]@{ Status='SKIP'; Note='Modulo desconocido' } } }
             }
             $script:StepResults.Add([pscustomobject]@{
@@ -3898,6 +4719,10 @@ try {
         if ($script:Config.ExportMd)   { Write-UiLine ("  Reporte MD  : {0}" -f $script:OutMd) Gray }
         Write-UiLine ''
         Write-UiLine ("  Resumen: Score {0}/100 ({1}) | Alertas: {2} HIGH, {3} MEDIUM, {4} LOW | Tiempo: {5}s" -f $score.Score, $score.Label, $high, $med, $low, $elapsed) White
+        Write-UiLine ("  Ejecutados: {0}  |  Omitidos: {1}" -f @($script:Modules | Where-Object { $_.Enabled }).Count, $skipped.Count) Gray
+        if ($skipped.Count -gt 0) {
+            Write-UiLine ("  Omitidos: {0}" -f (($skipped | Select-Object -First 6) -join ', ') + $(if($skipped.Count -gt 6){" ... (+$($skipped.Count - 6))"}else{""})) DarkYellow
+        }
         Write-UiLine ''
 
         if ($script:Config.OpenHtml) {
@@ -3925,6 +4750,7 @@ try {
             Write-UiLine "  0. Salir" DarkGray
             $post = Read-Host "  Selecciona una opcion [0]"
             if ($null -eq $post -or $post.Trim() -eq '' -or $post.Trim() -eq '0') { break }
+            $__result = $null
             switch ($post.Trim()) {
                 '1' {
                     try { Start-Process $script:OutHtml | Out-Null; Write-UiLine "  Abriendo reporte..." Gray } catch { Write-UiLine "  No se pudo abrir el reporte." Yellow }
@@ -3955,12 +4781,14 @@ try {
                     $script:Recommendations.Clear()
                     $script:StepResults.Clear()
                     $script:StartTime = Get-Date
-                    return 2
+$__result = 2
                 }
-                default { break }
+                default { }
             }
+            if ($null -ne $__result) { break }
         }
         try { [Console]::CursorVisible = $true } catch { }
+        if ($null -ne $__result) { return $__result }
         return 0
     }
     # ---------------------------

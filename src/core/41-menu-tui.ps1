@@ -1,4 +1,4 @@
-﻿    # ---------------------------
+    # ---------------------------
     # Menus TUI (alternativa a la clasica)
     # ---------------------------
 
@@ -12,48 +12,76 @@
 
     function Show-ModulesMenuTui {
         $selected = 0
-        while ($true) {
-            $width = Get-TuiWidth
-            try { Clear-Host } catch { try { [Console]::Clear() } catch { } }
-            Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
-            Write-TuiRow -Text ("  PC DIAGNOSTICS  v$($script:Version)  |  Seleccion de modulos") -Width $width -Color ([ConsoleColor]::Cyan)
-            Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
-            Write-TuiRow -Text "  Espacio: activar/desactivar   A: todos   N: ninguno   Enter/Esc: volver" -Width $width -Color ([ConsoleColor]::DarkGray)
-            Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
-            for ($i = 0; $i -lt $script:Modules.Count; $i++) {
-                $m = $script:Modules[$i]
-                $mark = if ($m.Enabled) { '[X]' } else { '[ ]' }
-                $prefix = if ($i -eq $selected) { '> ' } else { '  ' }
-                $label = "{0}{1} {2}" -f $prefix, $mark, $m.Name
-                $color = if ($m.Enabled) { [ConsoleColor]::White } else { [ConsoleColor]::DarkGray }
-                if ($i -eq $selected) { $color = [ConsoleColor]::Cyan }
-                Write-TuiRow -Text ("  $label") -Width $width -Color $color
-            }
-            Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
-            $enabledCount = @($script:Modules | Where-Object { $_.Enabled }).Count
-            Write-TuiRow -Text ("  Activos: $enabledCount / $($script:Modules.Count)   Perfil: $($script:Config.ProfileName)") -Width $width -Color ([ConsoleColor]::Gray)
-            Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
+        $mouseOn = Enable-TuiMouse
+        try {
+            while ($true) {
+                $width = Get-TuiWidth
+                try { Clear-Host } catch { try { [Console]::Clear() } catch { } }
+                Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
+                Write-TuiRow -Text ("  PC DIAGNOSTICS  v$($script:Version)  |  Seleccion de modulos") -Width $width -Color ([ConsoleColor]::Cyan)
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                $hint = if ($mouseOn) { '  Click: activar/desactivar   Espacio: toggle   A: todos   N: ninguno   Enter/Esc: volver' } else { '  Espacio: activar/desactivar   A: todos   N: ninguno   Enter/Esc: volver' }
+                Write-TuiRow -Text $hint -Width $width -Color ([ConsoleColor]::DarkGray)
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                $itemRows = @()
+                for ($i = 0; $i -lt $script:Modules.Count; $i++) {
+                    $m = $script:Modules[$i]
+                    $mark = if ($m.Enabled) { '[X]' } else { '[ ]' }
+                    $prefix = if ($i -eq $selected) { ' > ' } else { '   ' }
+                    $label = "{0}{1} {2}" -f $prefix, $mark, $m.Name
+                    $rowY = -1; try { $rowY = [Console]::CursorTop } catch { $rowY = -1 }
+                    $itemRows += $rowY
+                    $color = if ($m.Enabled) { [ConsoleColor]::White } else { [ConsoleColor]::DarkGray }
+                    if ($i -eq $selected) { $color = [ConsoleColor]::Cyan }
+                    Write-TuiRow -Text ("  $label") -Width $width -Color $color
+                }
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                $enabledCount = @($script:Modules | Where-Object { $_.Enabled }).Count
+                Write-TuiRow -Text ("  Activos: $enabledCount / $($script:Modules.Count)   Perfil: $($script:Config.ProfileName)") -Width $width -Color ([ConsoleColor]::Gray)
+                Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
 
-            $key = Read-TuiKey
-            if ($null -eq $key) { throw "No se pudo leer tecla de consola: $($script:Tui.LastError)" }
-            switch ($key.Key) {
-                'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $script:Modules.Count - 1 } }
-                'DownArrow' { if ($selected -lt ($script:Modules.Count - 1)) { $selected++ } else { $selected = 0 } }
-                'Spacebar'  { $script:Modules[$selected].Enabled = -not $script:Modules[$selected].Enabled; $script:Config.ProfileName = 'Personalizado' }
-                'Enter'     { return }
-                'Escape'    { return }
-                default {
-                    $ch = [string]$key.KeyChar
-                    if ($ch) {
-                        $u = $ch.ToUpperInvariant()
-                        if ($u -eq 'A') { foreach($m in $script:Modules){ $m.Enabled = $true }; $script:Config.ProfileName='Personalizado' }
-                        elseif ($u -eq 'N') { foreach($m in $script:Modules){ $m.Enabled = $false }; $script:Config.ProfileName='Personalizado' }
+                $ev = Read-TuiInputEvent
+                if ($null -eq $ev -or $ev.Kind -eq 'None') { continue }
+                $__done = $false
+                if ($ev.Kind -eq 'Key') {
+                    switch ([string]$ev.Key) {
+                        'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $script:Modules.Count - 1 } }
+                        'DownArrow' { if ($selected -lt ($script:Modules.Count - 1)) { $selected++ } else { $selected = 0 } }
+                        'Spacebar'  { $script:Modules[$selected].Enabled = -not $script:Modules[$selected].Enabled; $script:Config.ProfileName = 'Personalizado' }
+                        'Enter'     { $__done = $true }
+                        'Escape'    { $__done = $true }
+                        default {
+                            $ch = [string]$ev.Char
+                            if ($ch) {
+                                $u = $ch.ToUpperInvariant()
+                                if ($u -eq 'A') { foreach($m in $script:Modules){ $m.Enabled = $true }; $script:Config.ProfileName='Personalizado' }
+                                elseif ($u -eq 'N') { foreach($m in $script:Modules){ $m.Enabled = $false }; $script:Config.ProfileName='Personalizado' }
+                            }
+                        }
+                    }
+                } elseif ($ev.Kind -eq 'Mouse') {
+                    if ($ev.Wheel -gt 0) {
+                        if ($selected -gt 0) { $selected-- } else { $selected = $script:Modules.Count - 1 }
+                    } elseif ($ev.Wheel -lt 0) {
+                        if ($selected -lt ($script:Modules.Count - 1)) { $selected++ } else { $selected = 0 }
+                    } elseif ($ev.Click) {
+                        $clickedIndex = -1
+                        for ($j = 0; $j -lt $itemRows.Count; $j++) {
+                            if ([int]$itemRows[$j] -eq [int]$ev.MouseY) { $clickedIndex = $j; break }
+                        }
+                        if ($clickedIndex -ge 0) {
+                            $selected = $clickedIndex
+                            $script:Modules[$selected].Enabled = -not $script:Modules[$selected].Enabled
+                            $script:Config.ProfileName = 'Personalizado'
+                        }
                     }
                 }
+                if ($__done) { break }
             }
+        } finally {
+            if ($mouseOn) { Disable-TuiMouse }
         }
     }
-
     function Show-PingMenuTui {
         while ($true) {
             $targets = ($script:Config.PingTargets -join ', ')
@@ -73,6 +101,7 @@
                 "Duracion aproximada por objetivo: ~$( [Math]::Round((($script:Config.PingCount * ($script:Config.PingTimeoutMs + $script:Config.PingDelayMs)) / 1000.0), 0) )s"
             ) -Items $items -DefaultIndex 0
             if ($null -eq $choice -or $choice -eq '__BACK__') { return }
+            $__back = $false
             switch ($choice) {
                 'toggle'  { $script:Config.PingEnabled = -not $script:Config.PingEnabled }
                 'count'   {
@@ -98,6 +127,7 @@
                 'pnormal' { $script:Config.PingCount=30; $script:Config.PingDelayMs=350; $script:Config.PingTimeoutMs=1000 }
                 'pfull'   { $script:Config.PingCount=60; $script:Config.PingDelayMs=350; $script:Config.PingTimeoutMs=1000 }
             }
+            if ($__back) { break }
         }
     }
 
@@ -112,6 +142,7 @@
             )
             $choice = Invoke-TuiMenu -Title 'Opciones de salida' -InfoLines @("Perfil: $($script:Config.ProfileName)") -Items $items
             if ($null -eq $choice -or $choice -eq '__BACK__') { return }
+            $__back = $false
             switch ($choice) {
                 'open'   { $script:Config.OpenHtml = -not $script:Config.OpenHtml }
                 'json'   { $script:Config.ExportJson = -not $script:Config.ExportJson }
@@ -123,6 +154,7 @@
                     else { Invoke-TuiPause 'La carpeta no existe.' }
                 }
             }
+            if ($__back) { break }
         }
     }
 
@@ -141,6 +173,7 @@
                 "Por defecto la key se carga manualmente en el HTML. No se lee .env automaticamente."
             ) -Items $items
             if ($null -eq $choice -or $choice -eq '__BACK__') { return }
+            $__back = $false
             switch ($choice) {
                 'toggle'   { $script:Config.AiEnabled = -not $script:Config.AiEnabled }
                 'model'    {
@@ -162,54 +195,187 @@
                     Invoke-TuiPause 'Key embebida eliminada. El HTML pedira la key manualmente.'
                 }
             }
+            if ($__back) { break }
         }
     }
 
     function Show-MainMenuTui {
-        while ($true) {
-            $enabled = @($script:Modules | Where-Object { $_.Enabled })
-            $targets = ($script:Config.PingTargets -join ', ')
-            $aiStatus = if (-not $script:Config.AiEnabled) { 'Desactivada' } elseif ($script:Config.AiEmbedKey -and $script:Config.AiApiKey) { 'Embebida (solo HTML)' } else { 'Manual en HTML' }
-            $items = @(
-                [pscustomobject]@{ Label = "Iniciar diagnostico (perfil actual)"; Value='run'; Color=[ConsoleColor]::Green }
-                [pscustomobject]@{ Label = "Perfil: Completo (recomendado)"; Value='p_full' }
-                [pscustomobject]@{ Label = "Perfil: Rapido"; Value='p_fast' }
-                [pscustomobject]@{ Label = "Perfil: Solo red"; Value='p_net' }
-                [pscustomobject]@{ Label = "Perfil: Solo seguridad"; Value='p_sec' }
-                [pscustomobject]@{ Label = "Perfil: Solo hardware"; Value='p_hw' }
-                [pscustomobject]@{ Label = "Personalizar modulos (activos: $($enabled.Count)/$($script:Modules.Count))"; Value='modules' }
-                [pscustomobject]@{ Label = "Configurar ping / estabilidad"; Value='ping' }
-                [pscustomobject]@{ Label = "Opciones de salida"; Value='output' }
-                [pscustomobject]@{ Label = "Configurar IA (Gemini)"; Value='ai' }
-                [pscustomobject]@{ Label = "Interfaz: $(Get-UiModeLabel) (cambiar)"; Value='uimode' }
-                [pscustomobject]@{ Label = "Salir"; Value='exit'; Color=[ConsoleColor]::DarkGray }
-            )
-            $info = @(
-                "Equipo: $($script:HostName)   Usuario: $($script:UserName)",
-                "Perfil: $($script:Config.ProfileName)   Modulos: $($enabled.Count)/$($script:Modules.Count)   Ping: $(if($script:Config.PingEnabled){"$($script:Config.PingCount) pkts -> $targets"}else{'OFF'})",
-                "IA: $aiStatus   Modelo: $($script:Config.AiModel)   Salida: $(if($script:Config.OutputFolder){$script:Config.OutputFolder}else{'Escritorio (auto)'})"
-            )
-            $choice = Invoke-TuiMenu -Title 'Menu principal' -InfoLines $info -Items $items -DefaultIndex 0
-            if ($null -eq $choice -or $choice -eq 'exit' -or $choice -eq '__BACK__') { return $false }
-            switch ($choice) {
-                'run'     { return $true }
-                'p_full'  { Set-Profile 'Completo'; if (Confirm-TuiStartProfile) { return $true } }
-                'p_fast'  { Set-Profile 'Rapido'; if (Confirm-TuiStartProfile) { return $true } }
-                'p_net'   { Set-Profile 'Solo red'; if (Confirm-TuiStartProfile) { return $true } }
-                'p_sec'   { Set-Profile 'Solo seguridad'; if (Confirm-TuiStartProfile) { return $true } }
-                'p_hw'    { Set-Profile 'Solo hardware'; if (Confirm-TuiStartProfile) { return $true } }
-                'modules' { Show-ModulesMenuTui }
-                'ping'    { Show-PingMenuTui }
-                'output'  { Show-OutputMenuTui }
-                'ai'      { Show-AiMenuTui }
-                'uimode'  {
-                    Show-UiModeMenuTui
-                    if ((Get-EffectiveUiMode) -ne 'Tui') { Disable-Tui; return '__SWITCH_UI__' }
+        $selected = 0
+        $mouseOn = Enable-TuiMouse
+        try {
+            while ($true) {
+                $enabled = @($script:Modules | Where-Object { $_.Enabled })
+                $disabled = @($script:Modules | Where-Object { -not $_.Enabled })
+                $targets = ($script:Config.PingTargets -join ', ')
+                $aiStatus = if (-not $script:Config.AiEnabled) { 'Desactivada' } elseif ($script:Config.AiEmbedKey -and $script:Config.AiApiKey) { 'Embebida (solo HTML)' } else { 'Manual en HTML' }
+                $items = @(
+                    [pscustomobject]@{ Label = "Iniciar diagnostico (perfil actual)"; Value='run'; Color=[ConsoleColor]::Green }
+                    [pscustomobject]@{ Label = "Perfil: Completo (recomendado)"; Value='p_full' }
+                    [pscustomobject]@{ Label = "Perfil: Esencial (rapido, solo lo importante)"; Value='p_ess' }
+                    [pscustomobject]@{ Label = "Perfil: Rapido"; Value='p_fast' }
+                    [pscustomobject]@{ Label = "Perfil: Solo red"; Value='p_net' }
+                    [pscustomobject]@{ Label = "Perfil: Solo seguridad"; Value='p_sec' }
+                    [pscustomobject]@{ Label = "Perfil: Solo hardware"; Value='p_hw' }
+                    [pscustomobject]@{ Label = "Personalizar modulos (activos: $($enabled.Count)/$($script:Modules.Count))"; Value='modules' }
+                    [pscustomobject]@{ Label = "Configurar ping / estabilidad"; Value='ping' }
+                    [pscustomobject]@{ Label = "Opciones de salida"; Value='output' }
+                    [pscustomobject]@{ Label = "Configurar IA (Gemini)"; Value='ai' }
+                    [pscustomobject]@{ Label = "Interfaz: $(Get-UiModeLabel) (cambiar)"; Value='uimode' }
+                    [pscustomobject]@{ Label = "Salir"; Value='exit'; Color=[ConsoleColor]::DarkGray }
+                )
+                if ($selected -lt 0) { $selected = 0 }
+                if ($selected -ge $items.Count) { $selected = $items.Count - 1 }
+
+                $width = [Math]::Max(60, (Get-TuiWidth) - 1) # evitar wrap en ultima columna
+                $leftW = [Math]::Max(38, [Math]::Min(56, [int]($width * 0.52)))
+                $rightW = $width - $leftW - 7
+                if ($rightW -lt 18) {
+                    $leftW = [Math]::Max(28, $width - 25)
+                    $rightW = [Math]::Max(10, $width - $leftW - 7)
+                }
+
+                $rightLines = @()
+                $rightColors = @()
+                $rightLines += "QUE INCLUIRA EL REPORTE"; $rightColors += [ConsoleColor]::Green
+                foreach ($m in $enabled) { $tag = if ($m.Time -eq 'lento' -and $m.Name -notmatch '\[LENTO\]') { " [LENTO]" } elseif ($m.Time -eq 'variable') { " [var]" } else { "" }; $rightLines += ("[X] " + $m.Name + $tag); $rightColors += [ConsoleColor]::Gray }
+                $rightLines += ""; $rightColors += [ConsoleColor]::DarkGray
+                $rightLines += "NO INCLUIDO (omitido)"; $rightColors += [ConsoleColor]::Yellow
+                if ($disabled.Count -eq 0) {
+                    $rightLines += "(ninguno)"; $rightColors += [ConsoleColor]::DarkGray
+                } else {
+                    foreach ($m in $disabled) { $tag = if ($m.Time -eq 'lento' -and $m.Name -notmatch '\[LENTO\]') { " [LENTO]" } elseif ($m.Time -eq 'variable') { " [var]" } else { "" }; $rightLines += ("[ ] " + $m.Name + $tag); $rightColors += [ConsoleColor]::DarkYellow }
+                }
+                $rightLines += ""; $rightColors += [ConsoleColor]::DarkGray
+                $rightLines += "Perfil: $($script:Config.ProfileName)"; $rightColors += [ConsoleColor]::Cyan
+                $rightLines += "Ping: $(if($script:Config.PingEnabled){"$($script:Config.PingCount) pkts"}else{'OFF'})"; $rightColors += [ConsoleColor]::DarkGray
+
+                try { Clear-Host } catch { try { [Console]::Clear() } catch { } }
+                Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
+                Write-TuiRow -Text ("  PC DIAGNOSTICS  v$($script:Version)  |  Menu principal") -Width $width -Color ([ConsoleColor]::Cyan)
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                $info = @(
+                    "Equipo: $($script:HostName)   Usuario: $($script:UserName)",
+                    "Perfil: $($script:Config.ProfileName)   Modulos: $($enabled.Count)/$($script:Modules.Count)   IA: $aiStatus",
+                    "Salida: $(if($script:Config.OutputFolder){$script:Config.OutputFolder}else{'Escritorio (auto)'})   Ping: $(if($script:Config.PingEnabled){"$($script:Config.PingCount) pkts -> $targets"}else{'OFF'})"
+                )
+                foreach ($line in $info) { Write-TuiRow -Text ("  $line") -Width $width -Color ([ConsoleColor]::Gray) }
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+
+                $totalRows = [Math]::Max($items.Count, $rightLines.Count)
+                $itemRows = @()
+                for ($i = 0; $i -lt $totalRows; $i++) {
+                    $leftText = ''
+                    $leftColor = [ConsoleColor]::Gray
+                    $leftSelected = $false
+                    $rowY = -1
+                    if ($i -lt $items.Count) {
+                        $prefix = if ($i -eq $selected) { ' > ' } else { '   ' }
+                        $leftText = "$prefix$($items[$i].Label)"
+                        $leftColor = if ($items[$i].Color) { [ConsoleColor]$items[$i].Color } else { [ConsoleColor]::Gray }
+                        if ($i -eq $selected) { $leftSelected = $true }
+                    } else {
+                        $leftText = ''
+                    }
+
+                    $rightText = if ($i -lt $rightLines.Count) { [string]$rightLines[$i] } else { '' }
+                    $rightColor = if ($i -lt $rightColors.Count) { [ConsoleColor]$rightColors[$i] } else { [ConsoleColor]::DarkGray }
+
+                    $l = $leftText
+                    if ($l.Length -gt ($leftW - 1)) { $l = $l.Substring(0, [Math]::Max(0, $leftW - 4)) + '...' }
+                    $lPad = [Math]::Max(0, $leftW - $l.Length)
+                    $r = $rightText
+                    if ($r.Length -gt ($rightW - 1)) { $r = $r.Substring(0, [Math]::Max(0, $rightW - 4)) + '...' }
+                    $rPad = [Math]::Max(0, $rightW - $r.Length)
+
+                    try { $rowY = [Console]::CursorTop } catch { $rowY = -1 }
+                    $itemRows += $rowY
+
+                    try {
+                        [Console]::Write('| ')
+                        $oldFg = [Console]::ForegroundColor; $oldBg = [Console]::BackgroundColor
+                        if ($leftSelected) {
+                            [Console]::ForegroundColor = [ConsoleColor]::Black
+                            [Console]::BackgroundColor = [ConsoleColor]::Cyan
+                        } else {
+                            [Console]::ForegroundColor = $leftColor
+                            [Console]::BackgroundColor = $oldBg
+                        }
+                        [Console]::Write($l + (' ' * $lPad))
+                        [Console]::ForegroundColor = $oldFg; [Console]::BackgroundColor = $oldBg
+                        [Console]::Write(' | ')
+                        [Console]::ForegroundColor = $rightColor
+                        [Console]::Write($r + (' ' * $rPad))
+                        [Console]::ForegroundColor = $oldFg
+                        [Console]::WriteLine(' |')
+                    } catch {
+                        Write-UiLine ("  " + $l + "  |  " + $r) Gray
+                    }
+                }
+
+                Write-TuiBorder -Width $width -Char '-' -Color ([ConsoleColor]::DarkCyan)
+                $helpText = if ($mouseOn) { 'Flechas/Wheel mover  Enter/Click seleccionar  Esc salir  (panel derecho = que incluye/omite el reporte)' } else { 'Flechas mover  Enter seleccionar  Esc salir  (panel derecho = que incluye/omite el reporte)' }
+                Write-TuiRow -Text ("  $helpText") -Width $width -Color ([ConsoleColor]::DarkGray)
+                Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
+
+                $ev = Read-TuiInputEvent
+                if ($null -eq $ev -or $ev.Kind -eq 'None') { continue }
+
+                $__picked = $null
+                if ($ev.Kind -eq 'Key') {
+                    switch ([string]$ev.Key) {
+                        'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $items.Count - 1 } }
+                        'DownArrow' { if ($selected -lt ($items.Count - 1)) { $selected++ } else { $selected = 0 } }
+                        'Home'      { $selected = 0 }
+                        'End'       { $selected = $items.Count - 1 }
+                        'Enter'     { $__picked = $items[$selected].Value }
+                        'Escape'    { $__picked = 'exit' }
+                        default { }
+                    }
+                } elseif ($ev.Kind -eq 'Mouse') {
+                    if ($ev.Wheel -gt 0) {
+                        if ($selected -gt 0) { $selected-- } else { $selected = $items.Count - 1 }
+                    } elseif ($ev.Wheel -lt 0) {
+                        if ($selected -lt ($items.Count - 1)) { $selected++ } else { $selected = 0 }
+                    } elseif ($ev.Click) {
+                        $clickedIndex = -1
+                        for ($j = 0; $j -lt $items.Count -and $j -lt $itemRows.Count; $j++) {
+                            if ([int]$itemRows[$j] -eq [int]$ev.MouseY) { $clickedIndex = $j; break }
+                        }
+                        if ($clickedIndex -ge 0) {
+                            $selected = $clickedIndex
+                            $__picked = $items[$selected].Value
+                        }
+                    }
+                }
+
+                if ($null -ne $__picked) {
+                    $choice = $__picked
+                    if ($choice -eq 'exit' -or $choice -eq '__BACK__') { return $false }
+                    $__result = $null
+                    switch ($choice) {
+                        'run'     { $__result = $true }
+                        'p_full'  { Set-Profile 'Completo'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'p_ess'   { Set-Profile 'Esencial'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'p_fast'  { Set-Profile 'Rapido'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'p_net'   { Set-Profile 'Solo red'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'p_sec'   { Set-Profile 'Solo seguridad'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'p_hw'    { Set-Profile 'Solo hardware'; if (Confirm-TuiStartProfile) { $__result = $true } }
+                        'modules' { Show-ModulesMenuTui }
+                        'ping'    { Show-PingMenuTui }
+                        'output'  { Show-OutputMenuTui }
+                        'ai'      { Show-AiMenuTui }
+                        'uimode'  {
+                            Show-UiModeMenuTui
+                            if ((Get-EffectiveUiMode) -ne 'Tui') { Disable-Tui; $__result = '__SWITCH_UI__' }
+                        }
+                    }
+                    if ($null -ne $__result) { return $__result }
                 }
             }
+        } finally {
+            if ($mouseOn) { Disable-TuiMouse }
         }
     }
-
     function Confirm-TuiStartProfile {
         $items = @(
             [pscustomobject]@{ Label = "Iniciar ahora con perfil '$($script:Config.ProfileName)'"; Value='yes'; Color=[ConsoleColor]::Green }
@@ -255,6 +421,7 @@
             )
             $choice = Invoke-TuiMenu -Title 'Diagnostico finalizado' -InfoLines $info -Items $items
             if ($null -eq $choice -or $choice -eq 'exit' -or $choice -eq '__BACK__') { return 0 }
+            $__result = $null
             switch ($choice) {
                 'open' {
                     try { Start-Process $script:OutHtml | Out-Null } catch { Invoke-TuiPause "No se pudo abrir el reporte: $($_.Exception.Message)" }
@@ -282,10 +449,12 @@
                     $script:Recommendations.Clear()
                     $script:StepResults.Clear()
                     $script:StartTime = Get-Date
-                    return 2
+                    $__result = 2
                 }
             }
+            if ($null -ne $__result) { break }
         }
+        return $__result
     }
 
     # ---------------------------
@@ -336,10 +505,16 @@
             } else {
                 $r = Show-MainMenuClassic
             }
-            if ($r -eq '__SWITCH_UI__') { continue }
+            if ($r -is [string] -and $r -eq '__SWITCH_UI__') { continue }
             return $r
         }
     }
+
+
+
+
+
+
 
 
 

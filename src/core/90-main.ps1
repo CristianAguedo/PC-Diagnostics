@@ -1,4 +1,4 @@
-﻿    # ---------------------------
+    # ---------------------------
     # Ejecucion principal
     # ---------------------------
     function Invoke-Main {
@@ -25,7 +25,7 @@
         $script:SecRows = @(); $script:CustomRoots = @(); $script:FwAllowRules = @()
         $script:TelemetryRows = @(); $script:CoreSvcRows = @(); $script:PrivacyRows = @()
         $script:CpuRows = @(); $script:RamRows = @(); $script:PagefileRows = @(); $script:GpuRows = @()
-        $script:PnpErr = @(); $script:DiskRows = @(); $script:VolRows = @(); $script:JunkRows = @(); $script:TotalJunkMB = 0
+        $script:PnpErr = @(); $script:DiskRows = @(); $script:DiskEventRows = @(); $script:VolRows = @(); $script:JunkRows = @(); $script:TotalJunkMB = 0
         $script:AdapterRows = @(); $script:IpRows = @(); $script:RouteRows = @(); $script:WifiProfiles = @(); $script:NetDiag = ''
         $script:LinkRows = @(); $script:KpiNetStatus = 'N/A'; $script:KpiNetColor = '#64748b'
         $script:ListenRows = @(); $script:EstRows = @(); $script:TopProc = @(); $script:StartupRows = @(); $script:SvcRows = @()
@@ -33,6 +33,7 @@
         $script:PowerRows = @(); $script:BatSummaryRows = @(); $script:BatHtmlPath=''; $script:KpiBattery='N/A'; $script:KpiBatColor='#64748b'; $script:MemDiagRows=@()
         $script:DumpRows = @(); $script:CrashRows = @(); $script:EventErrorRows = @(); $script:ProgRows = @()
         $script:ScheduledRows = @(); $script:ShareRows = @(); $script:HostsRows = @(); $script:ProxyRows = @(); $script:PendingRebootRows = @()
+        $script:DeepRows = @(); $script:DeepDismOutput = ''; $script:DeepSfcOutput = ''
 
         # Preparar lista de modulos activos
         $selected = @($script:Modules | Where-Object { $_.Enabled })
@@ -86,6 +87,7 @@
                 'programs'    { $result = Invoke-Step -Index $index -Total $total -Name $name -Action { Invoke-Module-Programs } }
                 'events'      { $result = Invoke-Step -Index $index -Total $total -Name $name -Action { Invoke-Module-Events } }
                 'persistence' { $result = Invoke-Step -Index $index -Total $total -Name $name -Action { Invoke-Module-Persistence } }
+                'deep'        { $result = Invoke-Step -Index $index -Total $total -Name $name -Action { Invoke-Module-Deep } }
                 default       { $result = Invoke-Step -Index $index -Total $total -Name $name -Action { return [pscustomobject]@{ Status='SKIP'; Note='Modulo desconocido' } } }
             }
             $script:StepResults.Add([pscustomobject]@{
@@ -123,6 +125,10 @@
         if ($script:Config.ExportMd)   { Write-UiLine ("  Reporte MD  : {0}" -f $script:OutMd) Gray }
         Write-UiLine ''
         Write-UiLine ("  Resumen: Score {0}/100 ({1}) | Alertas: {2} HIGH, {3} MEDIUM, {4} LOW | Tiempo: {5}s" -f $score.Score, $score.Label, $high, $med, $low, $elapsed) White
+        Write-UiLine ("  Ejecutados: {0}  |  Omitidos: {1}" -f @($script:Modules | Where-Object { $_.Enabled }).Count, $skipped.Count) Gray
+        if ($skipped.Count -gt 0) {
+            Write-UiLine ("  Omitidos: {0}" -f (($skipped | Select-Object -First 6) -join ', ') + $(if($skipped.Count -gt 6){" ... (+$($skipped.Count - 6))"}else{""})) DarkYellow
+        }
         Write-UiLine ''
 
         if ($script:Config.OpenHtml) {
@@ -150,6 +156,7 @@
             Write-UiLine "  0. Salir" DarkGray
             $post = Read-Host "  Selecciona una opcion [0]"
             if ($null -eq $post -or $post.Trim() -eq '' -or $post.Trim() -eq '0') { break }
+            $__result = $null
             switch ($post.Trim()) {
                 '1' {
                     try { Start-Process $script:OutHtml | Out-Null; Write-UiLine "  Abriendo reporte..." Gray } catch { Write-UiLine "  No se pudo abrir el reporte." Yellow }
@@ -180,14 +187,23 @@
                     $script:Recommendations.Clear()
                     $script:StepResults.Clear()
                     $script:StartTime = Get-Date
-                    return 2
+$__result = 2
                 }
-                default { break }
+                default { }
             }
+            if ($null -ne $__result) { break }
         }
         try { [Console]::CursorVisible = $true } catch { }
+        if ($null -ne $__result) { return $__result }
         return 0
     }
+
+
+
+
+
+
+
 
 
 

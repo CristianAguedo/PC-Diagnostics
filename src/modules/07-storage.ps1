@@ -3,12 +3,15 @@
         $phys = Get-PhysicalDisk | Sort-Object DeviceId
         $diskRows = @()
         foreach ($d in $phys) {
-            $rel = $d | Get-StorageReliabilityCounter
+            $rel = $null
+            try { $rel = $d | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue } catch { }
             $temp = $null
             if ($rel -and $rel.Temperature) { $temp = "$($rel.Temperature) C" }
-            $readErr = if ($rel) { $rel.ReadErrorsTotal } else { $null }
-            $wear = if ($rel) { $rel.Wear } else { $null }
-            $hours = if ($rel) { $rel.PowerOnHours } else { $null }
+            $readErr = if ($rel -and $null -ne $rel.ReadErrorsTotal) { $rel.ReadErrorsTotal } else { $null }
+            $readUnc = if ($rel -and $null -ne $rel.ReadErrorsUncorrected) { $rel.ReadErrorsUncorrected } else { $null }
+            $writeErr = if ($rel -and $null -ne $rel.WriteErrorsTotal) { $rel.WriteErrorsTotal } else { $null }
+            $wear = if ($rel -and $null -ne $rel.Wear) { $rel.Wear } else { $null }
+            $hours = if ($rel -and $null -ne $rel.PowerOnHours) { $rel.PowerOnHours } else { $null }
             $health = [string]$d.HealthStatus
             $reason = if ($d.HealthStatus -ne 'Healthy') { $d.OperationalStatus } else { '' }
             $diskRows += [PSCustomObject]@{
@@ -19,6 +22,8 @@
                 Salud      = $health
                 Temp       = $temp
                 ErroresLec = $readErr
+                LecNoCorr  = $readUnc
+                ErroresEsc = $writeErr
                 Desgaste   = $wear
                 HorasEnc   = $hours
                 Motivo     = $reason
@@ -26,6 +31,14 @@
             if ($d.HealthStatus -ne 'Healthy') {
                 Add-Alert 'HIGH' 'Almacenamiento' "Disco '$($d.FriendlyName)' reporta estado $($d.HealthStatus) ($($d.OperationalStatus))." 'chkdsk C: /scan'
                 Add-Rec 'CRITICAL' 'Almacenamiento' "Disco '$($d.FriendlyName)' en riesgo ($($d.HealthStatus))" 'Haz backup inmediato y ejecuta diagnostico del fabricante / CHKDSK.' 'chkdsk C: /scan'
+            }
+            if ($null -ne $readUnc -and [int]$readUnc -gt 0) {
+                Add-Alert 'HIGH' 'Almacenamiento' "Disco '$($d.FriendlyName)' tiene $readUnc errores de lectura no corregidos." 'chkdsk C: /scan'
+                Add-Rec 'CRITICAL' 'Almacenamiento' "Errores no corregidos en '$($d.FriendlyName)'" 'Respalda datos y revisa el disco (SMART/fabricante). Posible falla inminente.' 'chkdsk C: /scan'
+            }
+            if ($null -ne $wear -and [int]$wear -ge 90) {
+                Add-Alert 'MEDIUM' 'Almacenamiento' "SSD '$($d.FriendlyName)' con desgaste reportado $wear%." 'N/A'
+                Add-Rec 'OPTIMIZE' 'Almacenamiento' "SSD con alto desgaste ($wear%)" 'Planifica reemplazo y manten backups al día.' 'N/A'
             }
         }
         $script:DiskRows = $diskRows
@@ -60,6 +73,30 @@
             }
         }
         $script:VolRows = $volRows
+
+        Write-SubStep "Buscando eventos de disco/controlador (ultimas 24h)..."
+        $diskEventRows = @()
+        try {
+            $sinceDisk = (Get-Date).AddHours(-24)
+            $diskEvents = Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2,3; StartTime=$sinceDisk } -MaxEvents 120 -ErrorAction SilentlyContinue |
+                Where-Object { $_.Id -in 7,51,55,129,153,154,157 -or $_.ProviderName -match 'disk|stor|ntfs|volsnap' }
+            foreach ($ev in @($diskEvents | Select-Object -First 20)) {
+                $msg = ($ev.Message -replace "\s+", ' ').Trim()
+                $diskEventRows += [PSCustomObject]@{
+                    Fecha   = $ev.TimeCreated.ToString('yyyy-MM-dd HH:mm')
+                    Nivel   = $ev.LevelDisplayName
+                    Origen  = $ev.ProviderName
+                    Id      = $ev.Id
+                    Mensaje = (Short-Text $msg 220)
+                }
+            }
+            $critDisk = @($diskEventRows | Where-Object { $_.Id -in 7,51,129,153,154,157 }).Count
+            if ($critDisk -gt 0) {
+                Add-Alert 'HIGH' 'Almacenamiento' "Se detectaron $critDisk evento(s) de disco/controlador (IDs 7/51/129/153/154/157) en las últimas 24h." 'chkdsk C: /scan'
+                Add-Rec 'CRITICAL' 'Almacenamiento' 'Errores de disco/controlador en eventos' 'Respalda datos y revisa salud del disco/cable/controlador (SMART, CHKDSK, fabricante).' 'chkdsk C: /scan'
+            }
+        } catch { }
+        $script:DiskEventRows = $diskEventRows
 
         Write-SubStep "Calculando espacio temporal/junk (solo calculo, no borra)..."
         $junkPaths = @(

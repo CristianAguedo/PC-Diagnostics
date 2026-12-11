@@ -39,4 +39,5 @@
         [pscustomobject]@{ Id='programs';    Name='Inventario de programas';               Area='Sistema';      Enabled=$true;  Time='medio'  }
         [pscustomobject]@{ Id='events';      Name='Eventos criticos y reinicio pendiente'; Area='Estabilidad';  Enabled=$true;  Time='medio'  }
         [pscustomobject]@{ Id='persistence'; Name='Tareas programadas, shares y hosts';    Area='Seguridad';    Enabled=$true;  Time='medio'  }
+        [pscustomobject]@{ Id='deep';        Name='Diagnostico profundo (SFC/DISM) [LENTO]'; Area='Sistema';    Enabled=$false; Time='lento'  }
     )

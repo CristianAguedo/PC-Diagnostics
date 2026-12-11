@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 $parts = @(
@@ -26,6 +26,7 @@ $parts = @(
   'src\modules\13-programs.ps1',
   'src\modules\14-events.ps1',
   'src\modules\15-persistence.ps1',
+  'src\modules\16-deep.ps1',
   'src\core\80-scoring.ps1',
   'src\report\10-export.ps1',
   'src\report\20-html.ps1',

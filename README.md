@@ -1,4 +1,4 @@
-﻿# PC Diagnostics
+# PC Diagnostics
 
 > DiagnÃ³stico tÃ©cnico de PC para Windows 10/11 en un solo archivo `.bat`: recopila estado del sistema, seguridad, hardware, discos, red, rendimiento y persistencia; calcula un score de salud y genera un reporte HTML interactivo con anÃ¡lisis opcional por IA (Gemini).
 
@@ -45,7 +45,7 @@ No instala nada, no modifica configuraciones y no borra archivos: **solo lee y r
 
 - **Un solo archivo distribuible**: `dist/PC_Diagnostics.bat`, sin instalador ni dependencias externas.
 - **Sin Python, sin Node, sin servicios**: solo Windows PowerShell 5.1+ (incluido en Windows 10/11).
-- **Dos interfaces**: TUI ligera (navegación con flechas) o menú clásico; selección automática con fallback.
+- **Dos interfaces**: TUI ligera (navegación con flechas/click) o menú clásico; selección automática con fallback. El menú muestra qué módulos se incluirán/omitirán antes de ejecutar.
 - **RÃ¡pido de ejecutar**: perfiles predefinidos (`Completo`, `RÃ¡pido`, `Solo red`, `Solo seguridad`, `Solo hardware`).
 - **Modular y mantenible**: cÃ³digo fuente separado por etapas en `src/`, ensamblado por `build.ps1`.
 - **Reporte moderno**: tema oscuro/claro, navegaciÃ³n lateral, bÃºsqueda global, filtro â€œsolo problemasâ€, secciones colapsables, copiar/exportar.
@@ -75,6 +75,7 @@ No instala nada, no modifica configuraciones y no borra archivos: **solo lee y r
 13. Inventario de programas
 14. Eventos crÃ­ticos y reinicio pendiente
 15. Tareas programadas, shares, proxy y hosts
+16. Diagnóstico profundo (SFC/DISM) [opcional, lento, desactivado por defecto]
 
 Cada mÃ³dulo puede activarse o desactivarse individualmente. Ver referencia completa en **[docs/MODULOS.md](docs/MODULOS.md)**.
 

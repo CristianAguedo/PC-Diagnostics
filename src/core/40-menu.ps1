@@ -1,4 +1,4 @@
-﻿    # ---------------------------
+    # ---------------------------
     # Menu / configuracion previa
     # ---------------------------
     function Get-DefaultGatewayEarly {
@@ -15,6 +15,8 @@
 
     function Set-Profile([string]$Profile) {
         foreach ($m in $script:Modules) { $m.Enabled = $true }
+        # Modulos marcados como lentos/profundos quedan opt-in por defecto
+        foreach ($m in $script:Modules) { if ($m.Id -eq 'deep') { $m.Enabled = $false } }
         $script:Config.ProfileName = $Profile
         $script:Config.PingEnabled = $true
         $script:Config.Deep = $true
@@ -36,6 +38,18 @@
                 $script:Config.PingCount = 30
                 $script:Config.PingDelayMs = 350
                 $script:Config.EventHours = 24
+            }
+            'Esencial' {
+                foreach ($m in $script:Modules) { $m.Enabled = $false }
+                foreach ($id in @('system','security','storage','network','events','hardware')) {
+                    $mm = $script:Modules | Where-Object { $_.Id -eq $id } | Select-Object -First 1
+                    if ($mm) { $mm.Enabled = $true }
+                }
+                $script:Config.PingEnabled = $true
+                $script:Config.PingCount = 15
+                $script:Config.PingDelayMs = 250
+                $script:Config.EventHours = 24
+                $script:Config.Deep = $false
             }
             'Solo red' {
                 foreach ($m in $script:Modules) { $m.Enabled = $false }
@@ -89,8 +103,14 @@
         } else {
             Write-UiLine "  Ping            : Desactivado" DarkGray
         }
-        if ($disabled.Count -gt 0) {
-            Write-UiLine ("  Omitidos        : {0}" -f (($disabled | ForEach-Object { $_.Name }) -join ', ')) DarkYellow
+        Write-UiLine "" DarkGray
+        Write-UiLine "  QUE INCLUIRA EL REPORTE:" Green
+        foreach ($m in $enabled) { $tag = if ($m.Time -eq 'lento' -and $m.Name -notmatch '\[LENTO\]') { ' [LENTO]' } elseif ($m.Time -eq 'variable') { ' [tiempo variable]' } else { '' }; Write-UiLine ("    [X] {0}{1}" -f $m.Name, $tag) Gray }
+        Write-UiLine "  NO INCLUIDO (omitido):" Yellow
+        if ($disabled.Count -eq 0) {
+            Write-UiLine "    (ninguno)" DarkGray
+        } else {
+            foreach ($m in $disabled) { $tag = if ($m.Time -eq 'lento' -and $m.Name -notmatch '\[LENTO\]') { ' [LENTO]' } elseif ($m.Time -eq 'variable') { ' [tiempo variable]' } else { '' }; Write-UiLine ("    [ ] {0}{1}" -f $m.Name, $tag) DarkYellow }
         }
     }
 
@@ -106,9 +126,9 @@
             Write-UiLine ''
             Write-UiLine "  A = Activar todos   N = Desactivar todos   0 = Volver" DarkGray
             $sel = Read-Host "  Escribe numero para alternar (o A/N/0)"
-            if ($null -eq $sel) { return }
+            if ($null -eq $sel) { break }
             $sel = $sel.Trim().ToUpperInvariant()
-            if ($sel -eq '0' -or $sel -eq '') { $script:Config.ProfileName = 'Personalizado'; return }
+            if ($sel -eq '0' -or $sel -eq '') { $script:Config.ProfileName = 'Personalizado'; break }
             if ($sel -eq 'A') { foreach($m in $script:Modules){ $m.Enabled = $true }; $script:Config.ProfileName='Personalizado'; continue }
             if ($sel -eq 'N') { foreach($m in $script:Modules){ $m.Enabled = $false }; $script:Config.ProfileName='Personalizado'; continue }
             $n = 0
@@ -134,7 +154,7 @@
             Write-UiLine "  8. Preset exhaustivo (60 paquetes, 350ms)" DarkGray
             Write-UiLine "  0. Volver" DarkGray
             $sel = Read-Host "  Opcion"
-            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { return }
+            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { break }
             switch ($sel.Trim()) {
                 '1' { $script:Config.PingEnabled = -not $script:Config.PingEnabled }
                 '2' {
@@ -176,7 +196,7 @@
             Write-UiLine "  Nota: por defecto la key se carga manualmente en el HTML. No se lee .env automaticamente." DarkYellow
             Write-UiLine "  0. Volver" DarkGray
             $sel = Read-Host "  Opcion"
-            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { return }
+            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { break }
             switch ($sel.Trim()) {
                 '1' { $script:Config.AiEnabled = -not $script:Config.AiEnabled }
                 '2' {
@@ -211,7 +231,7 @@
             Write-UiLine ("  4. Carpeta de salida (actual: {0})" -f $(if($script:Config.OutputFolder){$script:Config.OutputFolder}else{'Escritorio (auto)'})) White
             Write-UiLine "  0. Volver" DarkGray
             $sel = Read-Host "  Opcion"
-            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { return }
+            if ($null -eq $sel -or $sel.Trim() -eq '0' -or $sel.Trim() -eq '') { break }
             switch ($sel.Trim()) {
                 '1' { $script:Config.OpenHtml = -not $script:Config.OpenHtml }
                 '2' { $script:Config.ExportJson = -not $script:Config.ExportJson }
@@ -248,44 +268,52 @@
             Write-SectionTitle "Menu principal"
             Write-UiLine "  1. Iniciar diagnostico (perfil actual)" Green
             Write-UiLine "  2. Perfil: Completo (recomendado)" White
-            Write-UiLine "  3. Perfil: Rapido" White
-            Write-UiLine "  4. Perfil: Solo red" White
-            Write-UiLine "  5. Perfil: Solo seguridad" White
-            Write-UiLine "  6. Perfil: Solo hardware" White
-            Write-UiLine "  7. Personalizar modulos (activar/desactivar)" White
-            Write-UiLine "  8. Configurar ping / estabilidad" White
-            Write-UiLine "  9. Opciones de salida" White
-            Write-UiLine " 10. Configurar IA (Gemini)" White
-            Write-UiLine (" 11. Interfaz: TUI / Clasica (actual: {0})" -f $script:Config.UiMode) White
+            Write-UiLine "  3. Perfil: Esencial (rapido, solo lo importante)" White
+            Write-UiLine "  4. Perfil: Rapido" White
+            Write-UiLine "  5. Perfil: Solo red" White
+            Write-UiLine "  6. Perfil: Solo seguridad" White
+            Write-UiLine "  7. Perfil: Solo hardware" White
+            Write-UiLine "  8. Personalizar modulos (activar/desactivar)" White
+            Write-UiLine "  9. Configurar ping / estabilidad" White
+            Write-UiLine " 10. Opciones de salida" White
+            Write-UiLine " 11. Configurar IA (Gemini)" White
+            Write-UiLine (" 12. Interfaz: TUI / Clasica (actual: {0})" -f $script:Config.UiMode) White
             Write-UiLine "  0. Salir" DarkGray
             Write-UiLine ''
             $choice = Read-Host "  Selecciona una opcion [1]"
             if ($null -eq $choice -or $choice.Trim() -eq '') { $choice = '1' }
+            $__result = $null
+            $__continue = $false
             switch ($choice.Trim()) {
-                '1' { return $true }
-                '2' { Set-Profile 'Completo'; $picked='Completo' }
-                '3' { Set-Profile 'Rapido'; $picked='Rapido' }
-                '4' { Set-Profile 'Solo red'; $picked='Solo red' }
-                '5' { Set-Profile 'Solo seguridad'; $picked='Solo seguridad' }
-                '6' { Set-Profile 'Solo hardware'; $picked='Solo hardware' }
-                '7' { Show-ModulesMenu; continue }
-                '8' { Show-PingMenu; continue }
-                '9' { Show-OutputMenu; continue }
-                '10' { Show-AiMenu; continue }
-                '11' { Show-UiModeMenuClassic; if ((Get-EffectiveUiMode) -eq 'Tui') { return '__SWITCH_UI__' }; continue }
-                '0' { return $false }
-                default { return $true }
+                '1'  { $__result = $true }
+                '2'  { Set-Profile 'Completo'; $picked='Completo' }
+                '3'  { Set-Profile 'Esencial'; $picked='Esencial' }
+                '4'  { Set-Profile 'Rapido'; $picked='Rapido' }
+                '5'  { Set-Profile 'Solo red'; $picked='Solo red' }
+                '6'  { Set-Profile 'Solo seguridad'; $picked='Solo seguridad' }
+                '7'  { Set-Profile 'Solo hardware'; $picked='Solo hardware' }
+                '8'  { Show-ModulesMenu; $__continue = $true }
+                '9'  { Show-PingMenu; $__continue = $true }
+                '10' { Show-OutputMenu; $__continue = $true }
+                '11' { Show-AiMenu; $__continue = $true }
+                '12' { Show-UiModeMenuClassic; if ((Get-EffectiveUiMode) -eq 'Tui') { $__result = '__SWITCH_UI__' } else { $__continue = $true } }
+                '0'  { $__result = $false }
+                default { $__result = $true }
             }
-            if ($choice.Trim() -in @('2','3','4','5','6')) {
+            if ($null -ne $__result) { break }
+            if ($__continue) { continue }
+            if ($choice.Trim() -in @('2','3','4','5','6','7')) {
                 Write-UiLine ''
                 Write-UiLine ("  Perfil seleccionado: {0}" -f $script:Config.ProfileName) Cyan
                 $go = Read-Host "  Iniciar ahora con este perfil? [S/n]"
                 if ($null -eq $go -or $go.Trim() -eq '' -or $go.Trim().ToUpperInvariant() -eq 'S' -or $go.Trim().ToUpperInvariant() -eq 'SI' -or $go.Trim().ToUpperInvariant() -eq 'Y') {
-                    return $true
+                    $__result = $true
+                    break
                 }
                 continue
             }
         }
+        return $__result
     }
 
 
@@ -304,9 +332,10 @@
             Write-UiLine "  3. Clasica (menu actual)" White
             Write-UiLine "  0. Volver" DarkGray
             $sel = Read-Host "  Opcion"
-            if ($null -eq $sel -or $sel.Trim() -eq '' -or $sel.Trim() -eq '0') { return }
+            if ($null -eq $sel -or $sel.Trim() -eq '' -or $sel.Trim() -eq '0') { break }
+            $__done = $false
             switch ($sel.Trim()) {
-                '1' { Set-UiMode -Mode 'Auto'; Write-UiLine "  Modo: Auto" Green; return }
+                '1' { Set-UiMode -Mode 'Auto'; Write-UiLine "  Modo: Auto" Green; $__done = $true }
                 '2' {
                     Set-UiMode -Mode 'Tui'
                     if ((Get-EffectiveUiMode) -ne 'Tui') {
@@ -315,10 +344,25 @@
                     } else {
                         Write-UiLine "  Modo: TUI" Green
                     }
-                    return
+                    $__done = $true
                 }
-                '3' { Set-UiMode -Mode 'Classic'; Disable-Tui; Write-UiLine "  Modo: Clasica" Green; return }
+                '3' { Set-UiMode -Mode 'Classic'; Disable-Tui; Write-UiLine "  Modo: Clasica" Green; $__done = $true }
             }
+            if ($__done) { break }
         }
     }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 

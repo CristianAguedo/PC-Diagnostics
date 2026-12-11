@@ -1,6 +1,6 @@
 # Referencia de módulos
 
-Detalle de los 15 módulos de diagnóstico: qué leen, qué datos exponen, qué alertas generan y qué acciones sugieren.
+Detalle de los 16 módulos de diagnóstico (15 estándar + 1 profundo opcional): qué leen, qué datos exponen, qué alertas generan y qué acciones sugieren.
 
 > Todos los módulos son de **solo lectura**. Los comandos de la columna “Acción sugerida” no se ejecutan automáticamente.
 

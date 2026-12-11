@@ -1,4 +1,4 @@
-﻿# Manual de uso
+# Manual de uso
 
 GuÃ­a completa para ejecutar PC Diagnostics, elegir perfiles, generar el reporte e interpretar los resultados.
 
@@ -56,7 +56,7 @@ No necesitas extraer nada manualmente.
   4. Perfil: Solo red
   5. Perfil: Solo seguridad
   6. Perfil: Solo hardware
-  7. Personalizar modulos (activar/desactivar)
+  7. Personalizar modulos (activar/desactivar). El menú muestra qué se incluirá/omitirá en el reporte antes de iniciar.
   8. Configurar ping / estabilidad
   9. Opciones de salida
  10. Configurar IA (Gemini)

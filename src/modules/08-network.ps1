@@ -148,6 +148,45 @@
         $netDiag = (netsh interface ipv4 show interfaces 2>&1 | Out-String)
         $script:NetDiag = $netDiag
 
+        Write-SubStep "Comprobando perfil de red, DNS y proxy..."
+        try {
+            $profiles = Get-NetConnectionProfile -ErrorAction SilentlyContinue
+            foreach ($p in @($profiles)) {
+                $cat = [string]$p.NetworkCategory
+                $detail = "Alias=$($p.InterfaceAlias) | Categoria=$cat | IPv4=$($p.IPv4Connectivity) | IPv6=$($p.IPv6Connectivity)"
+                $script:IpRows += [PSCustomObject]@{ Alias = "Perfil: $($p.Name)"; IPv4 = $cat; IPv6 = $p.IPv6Connectivity; Gateway = ''; DNS = $detail; DHCP = '' }
+                if ($cat -eq 'Public') {
+                    Add-Rec 'INFO' 'Red' "Perfil de red Publico en '$($p.InterfaceAlias)'" 'Si es tu red de confianza, considera cambiar a Privado para facilitar compartir en LAN (solo en redes confiables).' 'Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private'
+                }
+            }
+        } catch { }
+
+        try {
+            $winhttp = (netsh winhttp show proxy 2>&1 | Out-String)
+            $proxyLine = ($winhttp -split "`n" | Where-Object { $_ -match 'Proxy Server|Direct access|Acceso directo' } | Select-Object -First 1)
+            if ($proxyLine) { $script:NetDiag += "`nWinHTTP Proxy: $($proxyLine.Trim())" }
+            if ($winhttp -match 'Proxy Server' -and $winhttp -notmatch 'Direct access') {
+                Add-Alert 'MEDIUM' 'Red' "Proxy WinHTTP configurado: $($proxyLine.Trim())"
+            }
+        } catch { }
+
+        try {
+            $inet = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+            if ($inet -and $inet.ProxyEnable -eq 1) {
+                $script:NetDiag += "`nProxy usuario: $($inet.ProxyServer)"
+                Add-Alert 'MEDIUM' 'Red' "Proxy de usuario habilitado: $($inet.ProxyServer)"
+            }
+        } catch { }
+
+        # Test DNS rapido (no bloqueante largo)
+        try {
+            $dnsTest = Resolve-DnsName -Name 'www.microsoft.com' -Type A -ErrorAction Stop | Select-Object -First 1
+            if ($dnsTest) { $script:NetDiag += "`nDNS test: OK (www.microsoft.com resolvio)" }
+        } catch {
+            Add-Alert 'HIGH' 'Red' "Fallo de resolucion DNS para www.microsoft.com: $($_.Exception.Message)" 'ipconfig /flushdns'
+            Add-Rec 'CRITICAL' 'Red' 'DNS no resuelve' 'Revisa DNS del adaptador, prueba 1.1.1.1/8.8.8.8, o ejecuta ipconfig /flushdns.' 'ipconfig /flushdns'
+        }
+
         # Prueba de estabilidad configurable
         $script:LinkRows = @()
         $script:KpiNetStatus = 'Omitido'

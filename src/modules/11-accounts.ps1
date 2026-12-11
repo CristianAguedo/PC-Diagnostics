@@ -34,6 +34,41 @@
             }
         }
 
+        Write-SubStep "Comprobando servicio Windows Update y políticas básicas..."
+        try {
+            $wua = Get-Service -Name wuauserv -ErrorAction SilentlyContinue
+            if ($wua) {
+                $status = [string]$wua.Status
+                $start = [string]$wua.StartType
+                $script:UpdateRows += [PSCustomObject]@{ KB = 'Servicio wuauserv'; Instalado = $status; Por = "Inicio: $start"; Tipo = 'Estado Windows Update' }
+                if ($wua.Status -ne 'Running' -and $wua.StartType -eq 'Disabled') {
+                    Add-Alert 'MEDIUM' 'Windows Update' 'El servicio Windows Update (wuauserv) esta deshabilitado.' 'Set-Service -Name wuauserv -StartupType Manual; Start-Service wuauserv'
+                    Add-Rec 'OPTIMIZE' 'Actualizaciones' 'Servicio Windows Update deshabilitado' 'Habilita wuauserv para recibir parches de seguridad.' 'Set-Service -Name wuauserv -StartupType Manual; Start-Service wuauserv'
+                }
+            }
+        } catch { }
+
+        Write-SubStep "Buscando actualizaciones pendientes (Windows Update API)..."
+        try {
+            $session = New-Object -ComObject Microsoft.Update.Session
+            $searcher = $session.CreateUpdateSearcher()
+            $result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+            $pendingCount = 0
+            try { $pendingCount = [int]$result.Updates.Count } catch { $pendingCount = 0 }
+            $pendingTitles = @()
+            for ($i=0; $i -lt $pendingCount -and $i -lt 8; $i++) {
+                try { $pendingTitles += [string]$result.Updates.Item($i).Title } catch { }
+            }
+            $detail = if ($pendingTitles.Count -gt 0) { ($pendingTitles -join ' | ') } else { 'Sin títulos disponibles' }
+            $script:UpdateRows += [PSCustomObject]@{ KB = 'Pendientes (WU API)'; Instalado = "$pendingCount pendiente(s)"; Por = 'Windows Update'; Tipo = $detail }
+            if ($pendingCount -gt 0) {
+                Add-Alert 'MEDIUM' 'Windows Update' "Hay $pendingCount actualizacion(es) pendiente(s) según Windows Update." 'start ms-settings:windowsupdate'
+                Add-Rec 'OPTIMIZE' 'Actualizaciones' "$pendingCount actualizacion(es) pendiente(s)" 'Instala actualizaciones pendientes desde Windows Update.' 'start ms-settings:windowsupdate'
+            }
+        } catch {
+            $script:UpdateRows += [PSCustomObject]@{ KB = 'Pendientes (WU API)'; Instalado = 'No disponible'; Por = 'Windows Update'; Tipo = "No se pudo consultar: $($_.Exception.Message)" }
+        }
+
         Write-SubStep "Leyendo variables PATH..."
         $script:PathUser = [Environment]::GetEnvironmentVariable('Path','User')
         $script:PathSystem = [Environment]::GetEnvironmentVariable('Path','Machine')

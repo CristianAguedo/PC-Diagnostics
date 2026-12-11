@@ -1,4 +1,4 @@
-﻿# Historial de cambios
+# Historial de cambios
 
 Registro de hitos relevantes del proyecto. No pretende ser un changelog exhaustivo lÃ­nea por lÃ­nea.
 

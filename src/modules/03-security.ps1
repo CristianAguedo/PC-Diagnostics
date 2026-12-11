@@ -125,6 +125,66 @@
         $epText = ($execPolicy | ForEach-Object { "$($_.Scope)=$($_.ExecutionPolicy)" }) -join '; '
         $secRows += [PSCustomObject]@{ Control = 'Politica de ejecucion PowerShell'; Estado = 'Informativo'; Detalle = $epText }
 
+        Write-SubStep "Verificando Secure Boot, TPM y protecciones basadas en virtualizacion..."
+        $secureBoot = 'N/A'
+        try {
+            $sb = Confirm-SecureBootUEFI
+            $secureBoot = if ($sb) { 'Habilitado' } else { 'Deshabilitado' }
+        } catch { $secureBoot = 'No disponible (BIOS/Legacy o sin permisos)' }
+        $secRows += [PSCustomObject]@{ Control = 'Secure Boot'; Estado = $secureBoot; Detalle = 'Protege el arranque contra bootkits' }
+        if ($secureBoot -eq 'Deshabilitado') {
+            Add-Rec 'OPTIMIZE' 'Hardening' 'Secure Boot deshabilitado' 'Activa Secure Boot en UEFI si el hardware/OS lo soporta.' 'N/A'
+        }
+
+        $tpmPresent = $false; $tpmReady = $false; $tpmVer = 'N/A'
+        try {
+            $tpm = Get-Tpm
+            if ($tpm) {
+                $tpmPresent = [bool]$tpm.TpmPresent
+                $tpmReady = [bool]$tpm.TpmReady
+                $tpmVer = [string]$tpm.ManufacturerVersion
+            }
+        } catch {
+            try {
+                $tpmWmi = Get-CimInstance -Namespace root\CIMV2\Security\MicrosoftTpm -ClassName Win32_Tpm -ErrorAction SilentlyContinue
+                if ($tpmWmi) { $tpmPresent = $true; $tpmReady = [bool]$tpmWmi.IsReady_InitialValue; $tpmVer = [string]$tpmWmi.SpecVersion }
+            } catch { }
+        }
+        $tpmEstado = if ($tpmPresent -and $tpmReady) { 'Presente y listo' } elseif ($tpmPresent) { 'Presente (no listo)' } else { 'No detectado' }
+        $secRows += [PSCustomObject]@{ Control = 'TPM'; Estado = $tpmEstado; Detalle = "Version/Fabricante: $tpmVer" }
+        if (-not $tpmPresent) {
+            Add-Rec 'INFO' 'Hardening' 'TPM no detectado' 'Sin TPM se limitan BitLocker/Windows Hello/funciones de seguridad modernas.' 'N/A'
+        }
+
+        $dg = $null
+        try { $dg = Get-CimInstance -ClassName Win32_DeviceGuard -Namespace root\Microsoft\Windows\DeviceGuard -ErrorAction SilentlyContinue } catch { }
+        $vbsStatus = 'N/A'; $credGuard = 'N/A'; $hvci = 'N/A'
+        if ($dg) {
+            $vbsStatus = switch ([int]$dg.VirtualizationBasedSecurityStatus) { 0 { 'Deshabilitado' } 1 { 'Habilitado (sin ejecutar)' } 2 { 'En ejecucion' } default { [string]$dg.VirtualizationBasedSecurityStatus } }
+            $cgServices = @($dg.SecurityServicesRunning)
+            $credGuard = if ($cgServices -contains 1) { 'En ejecucion' } elseif (@($dg.SecurityServicesConfigured) -contains 1) { 'Configurado' } else { 'No configurado' }
+            $hvci = if ($cgServices -contains 2) { 'En ejecucion (Memory Integrity)' } elseif (@($dg.SecurityServicesConfigured) -contains 2) { 'Configurado' } else { 'No configurado' }
+        } else {
+            # Fallback registro HVCI
+            $hvciReg = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
+            if ($null -ne $hvciReg) { $hvci = if ($hvciReg -eq 1) { 'Habilitado (registro)' } else { 'Deshabilitado' } }
+        }
+        $secRows += [PSCustomObject]@{ Control = 'VBS (Virtualization Based Security)'; Estado = $vbsStatus; Detalle = 'Base para HVCI/Credential Guard' }
+        $secRows += [PSCustomObject]@{ Control = 'Credential Guard'; Estado = $credGuard; Detalle = 'Protege credenciales en memoria' }
+        $secRows += [PSCustomObject]@{ Control = 'HVCI / Memory Integrity'; Estado = $hvci; Detalle = 'Bloquea drivers/codigo no firmado en kernel' }
+        if ($hvci -match 'No configurado|Deshabilitado') {
+            Add-Rec 'OPTIMIZE' 'Hardening' 'Memory Integrity (HVCI) no activo' 'Activa Integridad de memoria en Seguridad de Windows > Aislamiento del nucleo (si es compatible).' 'start windowsdefender://devicesecurity'
+        }
+
+        # Advertencia BitLocker en OS
+        try {
+            $osBl = $blVols | Where-Object { $_.VolumeType -eq 'OperatingSystem' } | Select-Object -First 1
+            if ($osBl -and $osBl.ProtectionStatus -ne 'On') {
+                Add-Alert 'MEDIUM' 'Seguridad' "BitLocker no esta protegiendo el volumen del sistema ($($osBl.MountPoint))." 'Manage-bde -status'
+                Add-Rec 'OPTIMIZE' 'Seguridad' 'BitLocker no activo en el sistema' 'Considera activar BitLocker para proteger datos en caso de robo/perdida.' 'start ms-settings:deviceencryption'
+            }
+        } catch { }
+
         Write-SubStep "Auditando certificados raiz no estandar..."
         $customRoots = Get-ChildItem Cert:\LocalMachine\Root | Where-Object {
             $_.Issuer -notmatch '(Microsoft|DigiCert|VeriSign|GlobalSign|Entrust|GeoTrust|Thawte|Baltimore|COMODO|USERTrust|Sectigo|Let''s Encrypt|Google|Apple|Amazon|Starfield|Go Daddy|IdenTrust|QuoVadis|SwissSign|Certum|Actalis|Buypass|HARICA|SSL\.com|TWCA|XRamp|AffirmTrust|ISRG Root|D-TRUST|T-TeleSec|e-Szigno|ACCV|ANF|Certigna|NetLock|Microsec|Trustwave|SecureTrust)'

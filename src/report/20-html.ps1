@@ -10,7 +10,26 @@
         $generated = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
         $duration = [Math]::Round(((Get-Date)-$script:StartTime).TotalSeconds, 1)
         $gw = if ($script:DefaultGateway) { $script:DefaultGateway } else { 'N/A' }
-        $skippedHtml = if ($SkippedModules.Count -gt 0) { "<span class='meta-warn'>Omitidos: $(Esc ($SkippedModules -join ', '))</span>" } else { "<span class='meta-ok'>Todos los modulos ejecutados</span>" }
+        $skip = @{}
+        foreach ($n in @($SkippedModules)) { if ($n) { $skip[[string]$n] = $true } }
+        $skippedCount = @($SkippedModules).Count
+        $skippedHtml = if ($skippedCount -gt 0) { "<span class='meta-warn'>Vista esencial (modulos omitidos: $skippedCount)</span>" } else { "<span class='meta-ok'>Todos los modulos ejecutados</span>" }
+        $showSystem      = -not ($skip.ContainsKey('Sistema, BIOS y sensores termicos'))
+        $showLicenses    = -not ($skip.ContainsKey('Licencias y activacion'))
+        $showSecurity    = -not ($skip.ContainsKey('Seguridad y vulnerabilidades'))
+        $showTelemetry   = -not ($skip.ContainsKey('Telemetria, privacidad y servicios'))
+        $showHardware    = -not ($skip.ContainsKey('CPU, RAM, pagefile y GPU'))
+        $showDrivers     = -not ($skip.ContainsKey('Drivers y errores de dispositivos'))
+        $showStorage     = -not ($skip.ContainsKey('Discos, SMART, TRIM y limpieza'))
+        $showNetwork     = -not ($skip.ContainsKey('Red, Wi-Fi y prueba de estabilidad'))
+        $showPorts       = -not ($skip.ContainsKey('Puertos y conexiones activas'))
+        $showProcesses   = -not ($skip.ContainsKey('Procesos, inicio y servicios'))
+        $showAccounts    = -not ($skip.ContainsKey('Usuarios, admins, updates y PATH'))
+        $showPower       = -not ($skip.ContainsKey('Energia, bateria, dumps y crashes'))
+        $showEvents      = -not ($skip.ContainsKey('Eventos criticos y reinicio pendiente'))
+        $showPersistence = -not ($skip.ContainsKey('Tareas programadas, shares y hosts'))
+        $showPrograms    = -not ($skip.ContainsKey('Inventario de programas'))
+        $showDeep        = -not ($skip.ContainsKey('Diagnostico profundo (SFC/DISM) [LENTO]'))
         $profile = Esc $script:Config.ProfileName
         $hostName = Esc $script:HostName
         $user = Esc $script:UserName
@@ -51,8 +70,9 @@
         )
         $pnpHtml = Render-Table $script:PnpErr @('Dispositivo','Estado','Issue','Fix','HardwareID','Link') 'No se detectaron dispositivos con errores.' $drvActions
 
-        $diskHtml = Render-Table $script:DiskRows @('Disco','Tipo','Bus','Tamano','Salud','Temp','ErroresLec','Desgaste','HorasEnc','Motivo') 'Sin datos de discos.'
+        $diskHtml = Render-Table $script:DiskRows @('Disco','Tipo','Bus','Tamano','Salud','Temp','ErroresLec','LecNoCorr','ErroresEsc','Desgaste','HorasEnc','Motivo') 'Sin datos de discos.'
         $volHtml = Render-Table $script:VolRows @('Letra','Etiqueta','FileSystem','Tamano_GB','Libre_GB','Usado_Pct','Salud','TRIM') 'Sin volumenes.'
+        $diskEventsHtml = Render-Table $script:DiskEventRows @('Fecha','Nivel','Origen','Id','Mensaje') 'Sin eventos de disco/controlador relevantes en el periodo.'
         $junkHtml = "<p class='muted'>Total estimado: $($script:TotalJunkMB) MB (solo calculo, no se borro nada).</p>" + (Render-Table $script:JunkRows @('Categoria','Ruta','Tamano_MB','Accion') 'Sin datos.')
 
         $adaptersHtml = Render-Table $script:AdapterRows @('Nombre','Interfaz','Estado','LinkMbps','MAC') 'Sin adaptadores.'
@@ -120,6 +140,34 @@
           plug   = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 3v4M15 3v4M7 7h10v5a5 5 0 0 1-10 0V7zM12 17v4"/></svg>'
           bug    = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 7V6a4 4 0 1 1 8 0v1M7 9h10v7a5 5 0 0 1-10 0V9zM4 13h3M17 13h3M5 7l2 2M19 7l-2 2M5 20l2-2M19 20l-2-2"/></svg>'
         }
+        $navLinks = @()
+        $navLinks += "      <a href='#sec-resumen'>$($ico.info) Resumen</a>"
+        $navLinks += "      <a href='#sec-alertas'>$($ico.alert) Alertas ($($script:Alerts.Count))</a>"
+        $navLinks += "      <a href='#sec-recs'>$($ico.check) Recomendaciones ($($script:Recommendations.Count))</a>"
+        if ($showSystem)      { $navLinks += "      <a href='#sec-sistema'>$($ico.cpu) Sistema / BIOS</a>" }
+        if ($showLicenses)    { $navLinks += "      <a href='#sec-licencias'>$($ico.key) Licencias</a>" }
+        if ($showSecurity)    { $navLinks += "      <a href='#sec-seguridad'>$($ico.shield) Seguridad</a>" }
+        if ($showTelemetry)   { $navLinks += "      <a href='#sec-privacidad'>$($ico.user) Privacidad / Servicios</a>" }
+        if ($showHardware)    { $navLinks += "      <a href='#sec-hardware'>$($ico.cpu) Hardware</a>" }
+        if ($showDrivers)     { $navLinks += "      <a href='#sec-drivers'>$($ico.tool) Drivers / PnP</a>" }
+        if ($showStorage)     { $navLinks += "      <a href='#sec-storage'>$($ico.disk) Discos / Almacenamiento</a>" }
+        if ($showNetwork)     { $navLinks += "      <a href='#sec-red'>$($ico.net) Red / Ping</a>" }
+        if ($showPorts)       { $navLinks += "      <a href='#sec-puertos'>$($ico.plug) Puertos / Conexiones</a>" }
+        if ($showProcesses)   { $navLinks += "      <a href='#sec-procesos'>$($ico.proc) Procesos / Inicio</a>" }
+        if ($showAccounts)    { $navLinks += "      <a href='#sec-cuentas'>$($ico.user) Cuentas / Updates</a>" }
+        if ($showPower)       { $navLinks += "      <a href='#sec-energia'>$($ico.bolt) Energia / Bateria / Dumps</a>" }
+        if ($showEvents)      { $navLinks += "      <a href='#sec-eventos'>$($ico.clock) Eventos / Reinicio</a>" }
+        if ($showPersistence) { $navLinks += "      <a href='#sec-persistencia'>$($ico.bug) Tareas / Shares / Hosts</a>" }
+        if ($showPrograms)    { $navLinks += "      <a href='#sec-programas'>$($ico.doc) Programas</a>" }
+        if ($showDeep)        { $navLinks += "      <a href='#sec-deep'>$($ico.tool) Diagnostico profundo</a>" }
+        $navLinks += "      <a href='#sec-config'>$($ico.tool) Config / Ejecucion</a>"
+        $navHtml = $navLinks -join "`n"
+
+        $kpiTempCard = if ($showSystem) { "<div class='kpi' style='--k:$tempColor' onclick=`"jumpTo('sec-sistema')`"><div class='kpi-head'><div class='kpi-label'>Temperatura max</div><div class='kpi-icon'>$($ico.temp)</div></div><div class='kpi-value'>$kpiTemp</div><div class='kpi-sub'>Sensores ACPI/termicos</div></div>" } else { "" }
+        $kpiRamCard  = if ($showHardware) { "<div class='kpi' style='--k:$ramColor' onclick=`"jumpTo('sec-hardware')`"><div class='kpi-head'><div class='kpi-label'>Uso de RAM</div><div class='kpi-icon'>$($ico.cpu)</div></div><div class='kpi-value'>$($script:RamUsedPct)%</div><div class='kpi-sub'>$($script:RamUsedGB) / $($script:RamTotalGB) GB</div></div>" } else { "" }
+        $kpiNetCard  = if ($showNetwork) { "<div class='kpi' style='--k:$($script:KpiNetColor)' onclick=`"jumpTo('sec-red')`"><div class='kpi-head'><div class='kpi-label'>Red / Ping</div><div class='kpi-icon'>$($ico.net)</div></div><div class='kpi-value'>$($script:KpiNetStatus)</div><div class='kpi-sub'>Gateway: $(Esc $gw)</div></div>" } else { "" }
+        $kpiBatCard  = if ($showPower) { "<div class='kpi' style='--k:$($script:KpiBatColor)' onclick=`"jumpTo('sec-energia')`"><div class='kpi-head'><div class='kpi-label'>Bateria</div><div class='kpi-icon'>$($ico.bolt)</div></div><div class='kpi-value'>$($script:KpiBattery)</div><div class='kpi-sub'>Salud estimada</div></div>" } else { "" }
+
         $html = @"
 <!DOCTYPE html>
 <html lang="es" data-theme="dark">
@@ -192,7 +240,7 @@
   .ai-panel.expanded .ai-col-setup { display:none; }
   .ai-panel.expanded .ai-grid { grid-template-columns: 1fr; }
   .ai-panel.expanded .ai-response { height:calc(100vh - 210px); max-height:calc(100vh - 200px); }
-  .ai-row { display:grid; gap:6px; }
+  .ai-row { display: flex; gap:6px; flex-direction: column; }
   .ai-row.grow { height:100%; }
   .ai-row label { font-size:12px; color:var(--muted); font-weight:700; letter-spacing:.2px; }
   .ai-row input, .ai-row select, .ai-row textarea { width:100%; background:var(--bg2); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-size:13px; font-family:inherit; }
@@ -200,7 +248,7 @@
   .ai-row textarea { min-height:110px; resize:vertical; line-height:1.5; }
   .ai-actions { display:flex; flex-wrap:wrap; gap:8px; }
   .ai-status { font-size:12px; color:var(--muted); padding:10px 12px; background:var(--bg2); border:1px solid var(--border); border-radius:10px; white-space:pre-wrap; }
-  .ai-response { background:var(--bg2); border:1px solid var(--border); border-radius:12px; padding:20px 22px; overflow:auto; font-size:14.5px; line-height:1.75; }
+  .ai-response { background:var(--bg2); border:1px solid var(--border); border-radius:12px; padding:20px 22px; overflow:auto; font-size:14.5px; line-height:1.75; min-height: 70vh;}
   .ai-response h1,.ai-response h2,.ai-response h3,.ai-response h4 { margin:18px 0 8px; color:var(--text); line-height:1.3; }
   .ai-response h1 { font-size:22px; } .ai-response h2 { font-size:19px; } .ai-response h3 { font-size:16.5px; } .ai-response h4 { font-size:15px; }
   .ai-response h1:first-child,.ai-response h2:first-child,.ai-response h3:first-child { margin-top:0; }
@@ -319,25 +367,7 @@
       <div class="brand-sub" style="margin-top:8px;"><span class="pill-dot" style="background:$scoreColor"></span>Score: <strong style="color:$scoreColor">$scoreVal/100</strong> ($scoreLabel)</div>
     </div>
     <nav class="nav" id="nav">
-      <a href="#sec-resumen">$($ico.info) Resumen</a>
-      <a href="#sec-alertas">$($ico.alert) Alertas ($($script:Alerts.Count))</a>
-      <a href="#sec-recs">$($ico.check) Recomendaciones ($($script:Recommendations.Count))</a>
-      <a href="#sec-sistema">$($ico.cpu) Sistema / BIOS</a>
-      <a href="#sec-licencias">$($ico.key) Licencias</a>
-      <a href="#sec-seguridad">$($ico.shield) Seguridad</a>
-      <a href="#sec-privacidad">$($ico.user) Privacidad / Servicios</a>
-      <a href="#sec-hardware">$($ico.cpu) Hardware</a>
-      <a href="#sec-drivers">$($ico.tool) Drivers / PnP</a>
-      <a href="#sec-storage">$($ico.disk) Discos / Almacenamiento</a>
-      <a href="#sec-red">$($ico.net) Red / Ping</a>
-      <a href="#sec-puertos">$($ico.plug) Puertos / Conexiones</a>
-      <a href="#sec-procesos">$($ico.proc) Procesos / Inicio</a>
-      <a href="#sec-cuentas">$($ico.user) Cuentas / Updates</a>
-      <a href="#sec-energia">$($ico.bolt) Energia / Bateria / Dumps</a>
-      <a href="#sec-eventos">$($ico.clock) Eventos / Reinicio</a>
-      <a href="#sec-persistencia">$($ico.bug) Tareas / Shares / Hosts</a>
-      <a href="#sec-programas">$($ico.doc) Programas</a>
-      <a href="#sec-config">$($ico.tool) Config / Ejecucion</a>
+$navHtml
     </nav>
   </aside>
 
@@ -375,26 +405,10 @@
         <div class="kpi-value">$($script:Alerts.Count)</div>
         <div class="kpi-sub">HIGH: $highCount | MED: $medCount | LOW: $lowCount</div>
       </div>
-      <div class="kpi" style="--k:$tempColor" onclick="jumpTo('sec-sistema')">
-        <div class="kpi-head"><div class="kpi-label">Temperatura max</div><div class="kpi-icon">$($ico.temp)</div></div>
-        <div class="kpi-value">$kpiTemp</div>
-        <div class="kpi-sub">Sensores ACPI/termicos</div>
-      </div>
-      <div class="kpi" style="--k:$ramColor" onclick="jumpTo('sec-hardware')">
-        <div class="kpi-head"><div class="kpi-label">Uso de RAM</div><div class="kpi-icon">$($ico.cpu)</div></div>
-        <div class="kpi-value">$($script:RamUsedPct)%</div>
-        <div class="kpi-sub">$($script:RamUsedGB) / $($script:RamTotalGB) GB</div>
-      </div>
-      <div class="kpi" style="--k:$($script:KpiNetColor)" onclick="jumpTo('sec-red')">
-        <div class="kpi-head"><div class="kpi-label">Red / Ping</div><div class="kpi-icon">$($ico.net)</div></div>
-        <div class="kpi-value">$($script:KpiNetStatus)</div>
-        <div class="kpi-sub">Gateway: $(Esc $gw)</div>
-      </div>
-      <div class="kpi" style="--k:$($script:KpiBatColor)" onclick="jumpTo('sec-energia')">
-        <div class="kpi-head"><div class="kpi-label">Bateria</div><div class="kpi-icon">$($ico.bolt)</div></div>
-        <div class="kpi-value">$($script:KpiBattery)</div>
-        <div class="kpi-sub">Salud estimada</div>
-      </div>
+      $kpiTempCard
+      $kpiRamCard
+      $kpiNetCard
+      $kpiBatCard
     </div>
 
     <div class="toolbar">
@@ -432,6 +446,10 @@
       </div>
     </section>
 
+"@
+        if ($showSystem) {
+            $html += @"
+
     <section class="section" id="sec-sistema">
       <div class="sec-hdr" onclick="toggleSection('sec-sistema')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-sistema">&#9660;</span><div class="sec-icon">$($ico.cpu)</div><h2>Sistema, BIOS y termicas</h2><span class="sec-count">info</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-sistema')">Copiar</button></div></div>
       <div class="sec-body" id="body-sec-sistema">
@@ -440,6 +458,14 @@
         $tempsHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showLicenses) {
+            $html += @"
 
     <section class="section" id="sec-licencias">
       <div class="sec-hdr" onclick="toggleSection('sec-licencias')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-licencias">&#9660;</span><div class="sec-icon">$($ico.key)</div><h2>Licencias y activacion</h2><span class="sec-count">$($script:LicenseRows.Count)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-licencias')">Copiar</button></div></div>
@@ -448,6 +474,14 @@
         $licHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showSecurity) {
+            $html += @"
 
     <section class="section" id="sec-seguridad">
       <div class="sec-hdr" onclick="toggleSection('sec-seguridad')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-seguridad">&#9660;</span><div class="sec-icon">$($ico.shield)</div><h2>Seguridad y vulnerabilidades</h2><span class="sec-count">$($script:SecRows.Count)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-seguridad')">Copiar</button></div></div>
@@ -459,6 +493,14 @@
         $fwRulesHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showTelemetry) {
+            $html += @"
 
     <section class="section" id="sec-privacidad">
       <div class="sec-hdr" onclick="toggleSection('sec-privacidad')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-privacidad">&#9660;</span><div class="sec-icon">$($ico.user)</div><h2>Telemetria, privacidad y servicios</h2><span class="sec-count">$($script:TelemetryRows.Count)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-privacidad')">Copiar</button></div></div>
@@ -471,6 +513,14 @@
         $privHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showHardware) {
+            $html += @"
 
     <section class="section" id="sec-hardware">
       <div class="sec-hdr" onclick="toggleSection('sec-hardware')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-hardware">&#9660;</span><div class="sec-icon">$($ico.cpu)</div><h2>CPU, RAM, pagefile y GPU</h2><span class="sec-count">$($script:RamUsedPct)% RAM</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-hardware')">Copiar</button></div></div>
@@ -485,6 +535,14 @@
         $gpuHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showDrivers) {
+            $html += @"
 
     <section class="section" id="sec-drivers">
       <div class="sec-hdr" onclick="toggleSection('sec-drivers')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-drivers">&#9660;</span><div class="sec-icon">$($ico.tool)</div><h2>Drivers y dispositivos (PnP)</h2><span class="sec-count">$($script:PnpErr.Count) errores</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-drivers')">Copiar</button></div></div>
@@ -492,6 +550,14 @@
         $pnpHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showStorage) {
+            $html += @"
 
     <section class="section" id="sec-storage">
       <div class="sec-hdr" onclick="toggleSection('sec-storage')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-storage">&#9660;</span><div class="sec-icon">$($ico.disk)</div><h2>Discos, SMART, volumenes y limpieza</h2><span class="sec-count">$($script:DiskRows.Count) discos</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-storage')">Copiar</button></div></div>
@@ -500,10 +566,20 @@
         $diskHtml
         <h3 style="margin:14px 0 8px;font-size:13px;color:var(--accent);">Volumenes</h3>
         $volHtml
+        <h3 style="margin:14px 0 8px;font-size:13px;color:var(--accent);">Eventos de disco/controlador (ultimas 24h)</h3>
+        $diskEventsHtml
         <h3 style="margin:14px 0 8px;font-size:13px;color:var(--accent);">Espacio temporal (estimado)</h3>
         $junkHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showNetwork) {
+            $html += @"
 
     <section class="section" id="sec-red">
       <div class="sec-hdr" onclick="toggleSection('sec-red')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-red">&#9660;</span><div class="sec-icon">$($ico.net)</div><h2>Red, Wi-Fi y estabilidad (ping)</h2><span class="sec-count">$($script:KpiNetStatus)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-red')">Copiar</button></div></div>
@@ -522,6 +598,14 @@
         <details><summary>Ver salida netsh (interfaces IPv4)</summary><pre>$netDiagEsc</pre></details>
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showPorts) {
+            $html += @"
 
     <section class="section" id="sec-puertos">
       <div class="sec-hdr" onclick="toggleSection('sec-puertos')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-puertos">&#9660;</span><div class="sec-icon">$($ico.plug)</div><h2>Puertos y conexiones</h2><span class="sec-count">$($script:ListenRows.Count) listen</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-puertos')">Copiar</button></div></div>
@@ -532,6 +616,14 @@
         $estHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showProcesses) {
+            $html += @"
 
     <section class="section" id="sec-procesos">
       <div class="sec-hdr" onclick="toggleSection('sec-procesos')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-procesos">&#9660;</span><div class="sec-icon">$($ico.proc)</div><h2>Procesos, inicio y servicios</h2><span class="sec-count">$($script:TopProc.Count) top</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-procesos')">Copiar</button></div></div>
@@ -544,6 +636,14 @@
         $svcHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showAccounts) {
+            $html += @"
 
     <section class="section" id="sec-cuentas">
       <div class="sec-hdr" onclick="toggleSection('sec-cuentas')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-cuentas">&#9660;</span><div class="sec-icon">$($ico.user)</div><h2>Usuarios, administradores, updates y PATH</h2><span class="sec-count">$($script:LocalUsers.Count) usuarios</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-cuentas')">Copiar</button></div></div>
@@ -560,6 +660,14 @@
         <details><summary>Ver PATH sistema</summary><pre>$pathSysEsc</pre></details>
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showPower) {
+            $html += @"
 
     <section class="section" id="sec-energia">
       <div class="sec-hdr" onclick="toggleSection('sec-energia')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-energia">&#9660;</span><div class="sec-icon">$($ico.bolt)</div><h2>Energia, bateria, dumps y crashes</h2><span class="sec-count">bat: $($script:KpiBattery)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-energia')">Copiar</button></div></div>
@@ -576,6 +684,14 @@
         $werHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showEvents) {
+            $html += @"
 
     <section class="section" id="sec-eventos">
       <div class="sec-hdr" onclick="toggleSection('sec-eventos')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-eventos">&#9660;</span><div class="sec-icon">$($ico.clock)</div><h2>Eventos criticos y reinicio pendiente</h2><span class="sec-count">$($script:EventErrorRows.Count) eventos</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-eventos')">Copiar</button></div></div>
@@ -586,6 +702,14 @@
         $eventsHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showPersistence) {
+            $html += @"
 
     <section class="section" id="sec-persistencia">
       <div class="sec-hdr" onclick="toggleSection('sec-persistencia')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-persistencia">&#9660;</span><div class="sec-icon">$($ico.bug)</div><h2>Tareas programadas, shares, proxy y hosts</h2><span class="sec-count">$($script:ScheduledRows.Count) tareas</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-persistencia')">Copiar</button></div></div>
@@ -600,6 +724,14 @@
         $hostsHtml
       </div>
     </section>
+"@
+        }
+        $html += @"
+
+
+"@
+        if ($showPrograms) {
+            $html += @"
 
     <section class="section" id="sec-programas">
       <div class="sec-hdr" onclick="toggleSection('sec-programas')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-programas">&#9660;</span><div class="sec-icon">$($ico.doc)</div><h2>Programas instalados</h2><span class="sec-count">$($script:ProgRows.Count)</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-programas')">Copiar</button></div></div>
@@ -607,6 +739,28 @@
         $progHtml
       </div>
     </section>
+"@
+        }
+        if ($showDeep) {
+            $deepHtml = Render-Table $script:DeepRows @('Comprobacion','Estado','Detalle') 'Modulo profundo no ejecutado (desactivado por defecto).'
+            $dismPre = Esc $script:DeepDismOutput
+            $sfcPre  = Esc $script:DeepSfcOutput
+            $html += @"
+
+    <section class="section" id="sec-deep">
+      <div class="sec-hdr" onclick="toggleSection('sec-deep')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-deep">&#9660;</span><div class="sec-icon">$($ico.tool)</div><h2>Diagnostico profundo (SFC/DISM)</h2><span class="sec-count">lento</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-deep')">Copiar</button></div></div>
+      <div class="sec-body" id="body-sec-deep">
+        <div class="note">Modulo opcional (desactivado por defecto). Ejecuta verificaciones de integridad del sistema en modo lectura/verificacion.</div>
+        $deepHtml
+        <h3 style="margin:14px 0 8px;font-size:13px;color:var(--accent);">DISM /CheckHealth (salida)</h3>
+        <pre style="white-space:pre-wrap;font-size:11px;background:var(--bg2);padding:10px;border-radius:8px;border:1px solid var(--border);max-height:260px;overflow:auto;">$dismPre</pre>
+        <h3 style="margin:14px 0 8px;font-size:13px;color:var(--accent);">SFC /VerifyOnly (salida)</h3>
+        <pre style="white-space:pre-wrap;font-size:11px;background:var(--bg2);padding:10px;border-radius:8px;border:1px solid var(--border);max-height:260px;overflow:auto;">$sfcPre</pre>
+      </div>
+    </section>
+"@
+        }
+        $html += @"
 
     <section class="section" id="sec-config">
       <div class="sec-hdr" onclick="toggleSection('sec-config')"><div class="sec-title-wrap"><span class="chev" id="chev-sec-config">&#9660;</span><div class="sec-icon">$($ico.tool)</div><h2>Configuracion y ejecucion</h2><span class="sec-count">meta</span></div><div class="sec-actions"><button class="copy-btn" onclick="event.stopPropagation();copySection('sec-config')">Copiar</button></div></div>
@@ -795,6 +949,28 @@
     try { document.execCommand('copy'); } catch(e) {}
     document.body.removeChild(ta);
   }
+  function copyCmd(btn) {
+    var text = '';
+    if (btn) {
+      text = btn.getAttribute('data-cmd') || btn.getAttribute('data-copy') || (btn.dataset ? (btn.dataset.cmd || btn.dataset.copy || '') : '');
+      if (!text) {
+        var tr = btn.closest ? btn.closest('tr') : null;
+        if (tr) {
+          var code = tr.querySelector('code');
+          if (code) text = code.innerText || code.textContent || '';
+        }
+      }
+    }
+    if (!text) return;
+    copyText(text);
+    if (btn && btn.classList) {
+      var old = btn.textContent;
+      btn.textContent = 'Copiado';
+      btn.classList.add('copied');
+      setTimeout(function(){ btn.textContent = old; btn.classList.remove('copied'); }, 1200);
+    }
+  }
+  function copyFix(btn) { copyCmd(btn); }
 
   function tableToMarkdown(table) {
     var rows = Array.from(table.querySelectorAll('tr')).filter(function(r){ return r.style.display !== 'none'; });
