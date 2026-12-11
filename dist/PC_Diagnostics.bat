@@ -480,7 +480,13 @@ try {
     function Invoke-TuiPause([string]$Message='Presiona una tecla para continuar...') {
         Write-Host ''
         Write-Host ("  $Message") -ForegroundColor DarkGray
-        $null = Read-TuiKey
+        try {
+            $k = Read-TuiKey
+            if ($null -eq $k) { throw 'readkey-null' }
+        } catch {
+            try { [Console]::CursorVisible = $true } catch { }
+            Read-Host '  (Enter para continuar)' | Out-Null
+        }
     }
 
     function Invoke-TuiPrompt([string]$Title, [string]$Prompt, [string]$Default='') {
