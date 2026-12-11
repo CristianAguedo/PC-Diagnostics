@@ -1,4 +1,4 @@
-    # ---------------------------
+﻿    # ---------------------------
     # Ejecucion principal
     # ---------------------------
     function Invoke-Main {
@@ -119,6 +119,16 @@
         }
 
         # Menu post-ejecucion (mantener ventana interactiva)
+        if ((Get-EffectiveUiMode) -eq 'Tui') {
+            try {
+                $postResult = Show-PostRunMenuTui -Score $score -SkippedModules $skipped
+                return $postResult
+            } catch {
+                Disable-Tui
+                Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow
+            }
+        }
+
         while ($true) {
             Write-SectionTitle "Que deseas hacer ahora?"
             Write-UiLine "  1. Abrir reporte HTML" White
@@ -164,5 +174,7 @@
                 default { break }
             }
         }
+        try { [Console]::CursorVisible = $true } catch { }
         return 0
     }
+

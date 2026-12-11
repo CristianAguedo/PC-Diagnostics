@@ -1,14 +1,14 @@
-# Historial de cambios
+﻿# Historial de cambios
 
-Registro de hitos relevantes del proyecto. No pretende ser un changelog exhaustivo línea por línea.
+Registro de hitos relevantes del proyecto. No pretende ser un changelog exhaustivo lÃ­nea por lÃ­nea.
 
 ---
 
-## 2.0 — Documentación y consolidación
+## 2.0 â€” DocumentaciÃ³n y consolidaciÃ³n
 
-### Documentación
+### DocumentaciÃ³n
 
-- README raíz reescrito con propósito, beneficios, requisitos, inicio rápido, estructura, flujo, score, privacidad y troubleshooting.
+- README raÃ­z reescrito con propÃ³sito, beneficios, requisitos, inicio rÃ¡pido, estructura, flujo, score, privacidad y troubleshooting.
 - Nuevos documentos:
   - `docs/MANUAL_USO.md`
   - `docs/ARQUITECTURA.md`
@@ -27,41 +27,42 @@ Registro de hitos relevantes del proyecto. No pretende ser un changelog exhausti
 
 - Modelo por defecto `gemini-3.5-flash-lite`.
 - Key manual por defecto; no se lee de `.env`.
-- Opción de embeber la key solo en el HTML de una ejecución.
+- OpciÃ³n de embeber la key solo en el HTML de una ejecuciÃ³n.
 - `maxOutputTokens: 4096`.
 
 ### Reporte
 
-- Modal IA rediseñado: backdrop, dos columnas, respuesta amplia y botón **Ampliar respuesta**.
+- Modal IA rediseÃ±ado: backdrop, dos columnas, respuesta amplia y botÃ³n **Ampliar respuesta**.
 - Render Markdown reescrito sin backticks literales ni `$1`/`$2`.
-- Soporte de listas anidadas, numeración con `start`, tablas, código, citas y enlaces.
-- Corrección de mojibake de chevrons (entidades/escapes Unicode).
-- Tema claro/oscuro, búsqueda, filtro “solo problemas”, copiar/exportar y scrollspy.
+- Soporte de listas anidadas, numeraciÃ³n con `start`, tablas, cÃ³digo, citas y enlaces.
+- CorrecciÃ³n de mojibake de chevrons (entidades/escapes Unicode).
+- Tema claro/oscuro, bÃºsqueda, filtro â€œsolo problemasâ€, copiar/exportar y scrollspy.
 
-### Build y ejecución
+### Build y ejecuciÃ³n
 
-- Fuente modular en `src/` y ensamblado con `build.ps1` en un único `dist/PC_Diagnostics.bat`.
+- Fuente modular en `src/` y ensamblado con `build.ps1` en un Ãºnico `dist/PC_Diagnostics.bat`.
 - `run-dev.ps1` para ejecutar desde fuente.
 - El lanzador escribe el `.ps1` temporal con **UTF-8 BOM** para evitar mojibake en Windows PowerShell 5.1.
-- Eliminadas las copias en la raíz (`PC_Diagnostics.bat`, `PC_Diagnostics-source.txt`) del build.
+- Eliminadas las copias en la raÃ­z (`PC_Diagnostics.bat`, `PC_Diagnostics-source.txt`) del build.
 
 ---
 
-## 1.x — Base funcional
+## 1.x â€” Base funcional
 
-- 15 módulos de diagnóstico.
-- Menú interactivo con perfiles, ping, salida e IA.
+- 15 mÃ³dulos de diagnÃ³stico.
+- MenÃº interactivo con perfiles, ping, salida e IA.
 - Score de salud y alertas/recomendaciones.
 - Reporte HTML autocontenido.
-- Exportación JSON y Markdown.
-- Re-ejecución sin cerrar la ventana.
+- ExportaciÃ³n JSON y Markdown.
+- Re-ejecuciÃ³n sin cerrar la ventana.
 - Enmascarado de seriales y claves.
 
 ---
 
-## Cómo registrar cambios
+## CÃ³mo registrar cambios
 
-1. Añade una sección con la versión/fecha.
-2. Describe el cambio en términos de usuario y, si aplica, técnicos.
-3. Actualiza la documentación afectada (`docs/`).
+1. AÃ±ade una secciÃ³n con la versiÃ³n/fecha.
+2. Describe el cambio en tÃ©rminos de usuario y, si aplica, tÃ©cnicos.
+3. Actualiza la documentaciÃ³n afectada (`docs/`).
 4. Si cambia el comportamiento, actualiza el README y el manual.
+

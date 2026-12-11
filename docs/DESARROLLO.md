@@ -1,6 +1,6 @@
-# Desarrollo
+﻿# Desarrollo
 
-Guía para mantener, extender y validar PC Diagnostics.
+GuÃ­a para mantener, extender y validar PC Diagnostics.
 
 ---
 
@@ -16,7 +16,7 @@ Guía para mantener, extender y validar PC Diagnostics.
 ## 2. Flujo de trabajo
 
 ```text
-Editar src/  →  run-dev.ps1 (probar)  →  build.ps1 (empaquetar)  →  probar dist/PC_Diagnostics.bat
+Editar src/  â†’  run-dev.ps1 (probar)  â†’  build.ps1 (empaquetar)  â†’  probar dist/PC_Diagnostics.bat
 ```
 
 ### Ejecutar desde fuente
@@ -35,11 +35,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 Salida: `dist/PC_Diagnostics.bat`.
 
-> Importante: el `.bat` se genera por concatenación. No edites `dist/` a mano: se sobrescribe.
+> Importante: el `.bat` se genera por concatenaciÃ³n. No edites `dist/` a mano: se sobrescribe.
 
 ---
 
-## 3. Agregar un módulo
+## 3. Agregar un mÃ³dulo
 
 ### Paso 1: crear el archivo
 
@@ -51,7 +51,7 @@ function Invoke-Module-MiModulo {
 
     $rows = @()
     try {
-        # ... lógica de solo lectura ...
+        # ... lÃ³gica de solo lectura ...
         $rows += [PSCustomObject]@{
             Item  = 'Ejemplo'
             Valor = 'OK'
@@ -63,15 +63,15 @@ function Invoke-Module-MiModulo {
     $script:MiModuloRows = $rows
 
     if (<condicion-de-problema>) {
-        Add-Alert 'MEDIUM' 'MiArea' 'Descripción del problema.' 'comando-sugerido'
-        Add-Rec 'OPTIMIZE' 'MiArea' 'Problema detectado' 'Acción recomendada.' 'comando-sugerido'
+        Add-Alert 'MEDIUM' 'MiArea' 'DescripciÃ³n del problema.' 'comando-sugerido'
+        Add-Rec 'OPTIMIZE' 'MiArea' 'Problema detectado' 'AcciÃ³n recomendada.' 'comando-sugerido'
     }
 
     return [pscustomobject]@{ Status='OK'; Warning=$false; Note="$($rows.Count) elementos" }
 }
 ```
 
-### Paso 2: registrar el módulo
+### Paso 2: registrar el mÃ³dulo
 
 En `src/core/10-config.ps1`, agrega a `$script:Modules`:
 
@@ -115,7 +115,7 @@ En `src/report/20-html.ps1`:
 $miModuloHtml = Render-Table $script:MiModuloRows @('Item','Valor') 'Sin datos.'
 ```
 
-2. Agrega la sección en el HTML:
+2. Agrega la secciÃ³n en el HTML:
 
 ```html
 <section class="section" id="sec-mimodulo">
@@ -136,7 +136,7 @@ $miModuloHtml = Render-Table $script:MiModuloRows @('Item','Valor') 'Sin datos.'
 </section>
 ```
 
-3. Agrega el enlace en la navegación:
+3. Agrega el enlace en la navegaciÃ³n:
 
 ```html
 <a href="#sec-mimodulo">$($ico.info) Mi modulo</a>
@@ -152,10 +152,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\run-dev.ps1
 
 Verifica:
 
-- El módulo aparece en el menú y en el reporte.
+- El mÃ³dulo aparece en el menÃº y en el reporte.
 - El estado (`OK`/`WARN`/`FAIL`) es correcto.
 - Las alertas y recomendaciones se muestran.
-- No rompe otros módulos.
+- No rompe otros mÃ³dulos.
 
 ---
 
@@ -163,11 +163,11 @@ Verifica:
 
 ### Nombres
 
-- Funciones de módulo: `Invoke-Module-<Nombre>`.
+- Funciones de mÃ³dulo: `Invoke-Module-<Nombre>`.
 - Variables de estado: `$script:<Nombre>Rows`.
-- Archivos: `NN-nombre.ps1` (dos dígitos).
+- Archivos: `NN-nombre.ps1` (dos dÃ­gitos).
 
-### Salida de módulo
+### Salida de mÃ³dulo
 
 Siempre devolver:
 
@@ -178,7 +178,7 @@ Siempre devolver:
 ### Manejo de errores
 
 - Usa `try/catch` para consultas que pueden fallar (WMI, cmdlets opcionales).
-- No lances excepciones si un dato no está disponible: devuelve `N/A` o lista vacía.
+- No lances excepciones si un dato no estÃ¡ disponible: devuelve `N/A` o lista vacÃ­a.
 - `Invoke-Step` ya captura excepciones y registra una alerta, pero es mejor degradar con gracia.
 
 ### Solo lectura
@@ -193,20 +193,20 @@ No ejecutes acciones correctivas. Solo `Add-Alert`/`Add-Rec` con comandos sugeri
 
 ### Texto
 
-- Usa español sin acentos en el código si quieres minimizar riesgos de encoding, aunque el build ya maneja UTF-8 con BOM.
-- Mantén las notas cortas (`Note`).
+- Usa espaÃ±ol sin acentos en el cÃ³digo si quieres minimizar riesgos de encoding, aunque el build ya maneja UTF-8 con BOM.
+- MantÃ©n las notas cortas (`Note`).
 
 ---
 
-## 5. Funciones útiles
+## 5. Funciones Ãºtiles
 
-| Función | Uso |
+| FunciÃ³n | Uso |
 |---|---|
 | `Esc "texto"` | Escapa HTML. |
 | `Mask-Secret $val $keepLast` | Enmascara un valor. |
 | `Make-SecretHtml $raw $masked` | Genera el span con toggle/copiar. |
 | `Add-Alert $sev $cat $det $fix` | Agrega alerta. |
-| `Add-Rec $prio $area $issue $action $fix` | Agrega recomendación. |
+| `Add-Rec $prio $area $issue $action $fix` | Agrega recomendaciÃ³n. |
 | `Render-Table $data $props $empty $actions` | Genera tabla HTML. |
 | `Write-SubStep "texto"` | Progreso en consola. |
 | `Write-SubStepWarn "texto"` | Progreso con advertencia. |
@@ -229,15 +229,15 @@ Dentro del bloque `<style>`, junto a los estilos existentes.
 
 ### Agregar JS
 
-Dentro del bloque `<script>`. Respeta las reglas de here-strings (siguiente sección).
+Dentro del bloque `<script>`. Respeta las reglas de here-strings (siguiente secciÃ³n).
 
 ### Agregar iconos
 
-Los iconos están en `$ico` (SVG inline). Reutiliza los existentes o agrega uno.
+Los iconos estÃ¡n en `$ico` (SVG inline). Reutiliza los existentes o agrega uno.
 
 ---
 
-## 7. Here-strings de PowerShell (¡trampas!)
+## 7. Here-strings de PowerShell (Â¡trampas!)
 
 El HTML se genera con un here-string **expandible**:
 
@@ -247,7 +247,7 @@ $html += @"
 "@
 ```
 
-PowerShell expande `$variables` y trata la **comilla invertida** (`` ` ``) como carácter de escape.
+PowerShell expande `$variables` y trata la **comilla invertida** (`` ` ``) como carÃ¡cter de escape.
 
 ### Problemas comunes
 
@@ -256,13 +256,13 @@ PowerShell expande `$variables` y trata la **comilla invertida** (`` ` ``) como 
 Si escribes literales de Markdown con triple backtick:
 
 ```javascript
-parts.push('```');   // ❌ PowerShell lo corrompe
+parts.push('```');   // âŒ PowerShell lo corrompe
 ```
 
-Solución: usa escapes Unicode.
+SoluciÃ³n: usa escapes Unicode.
 
 ```javascript
-parts.push('\u0060\u0060\u0060');   // ✅
+parts.push('\u0060\u0060\u0060');   // âœ…
 ```
 
 O usa `String.fromCharCode(96)`.
@@ -270,32 +270,32 @@ O usa `String.fromCharCode(96)`.
 #### `$1` / `$2` en reemplazos de regex
 
 ```javascript
-x.replace(/.../g, '<b>$1</b>');   // ❌ '$1' se expande a vacío
+x.replace(/.../g, '<b>$1</b>');   // âŒ '$1' se expande a vacÃ­o
 ```
 
-Solución: usa un callback.
+SoluciÃ³n: usa un callback.
 
 ```javascript
-x.replace(/.../g, function(_, a) { return '<b>' + a + '</b>'; });   // ✅
+x.replace(/.../g, function(_, a) { return '<b>' + a + '</b>'; });   // âœ…
 ```
 
 #### `$` en otros contextos
 
 - `$` al final de una regex (`/\s+$/`) normalmente sobrevive, pero evita confiar en ello.
-- `$()` se interpreta como subexpresión de PowerShell.
+- `$()` se interpreta como subexpresiÃ³n de PowerShell.
 - `$var` se expande si existe.
 
 #### Backticks en PowerShell intencionales
 
-Dentro de `$(...)` puedes usar `` `r `` y `` `n `` para CR/LF. Es válido, pero documenta el motivo.
+Dentro de `$(...)` puedes usar `` `r `` y `` `n `` para CR/LF. Es vÃ¡lido, pero documenta el motivo.
 
-### Regla práctica
+### Regla prÃ¡ctica
 
 En el bloque JS del here-string:
 
 - No escribas backticks literales.
-- No uses `$` seguido de letra/número/paréntesis, salvo interpolación intencional.
-- Valida siempre con el parser y con `node --check` (ver siguiente sección).
+- No uses `$` seguido de letra/nÃºmero/parÃ©ntesis, salvo interpolaciÃ³n intencional.
+- Valida siempre con el parser y con `node --check` (ver siguiente secciÃ³n).
 
 ---
 
@@ -311,7 +311,7 @@ $tokens = $null; $errors = $null
 [void][System.Management.Automation.Language.Parser]::ParseInput($ps, [ref]$tokens, [ref]$errors)
 "Errores: $($errors.Count)"
 $errors | Select-Object -First 5 | ForEach-Object {
-    "Línea $($_.Extent.StartLineNumber): $($_.Message)"
+    "LÃ­nea $($_.Extent.StartLineNumber): $($_.Message)"
 }
 ```
 
@@ -319,10 +319,10 @@ Debe dar `0`.
 
 ### 8.2 Sintaxis del JavaScript renderizado
 
-El JS del reporte debe validarse **después** de la expansión del here-string. Un truco:
+El JS del reporte debe validarse **despuÃ©s** de la expansiÃ³n del here-string. Un truco:
 
 1. Extrae el cuerpo del here-string que contiene `<script>`.
-2. Guárdalo en un `.ps1` que asigne `$x = @" ... "@`.
+2. GuÃ¡rdalo en un `.ps1` que asigne `$x = @" ... "@`.
 3. Escribe `$x` a un archivo.
 4. Extrae el contenido entre `<script>` y `</script>`.
 5. Ejecuta `node --check archivo.js`.
@@ -333,8 +333,8 @@ Esto detecta backticks/`$` que rompieron el JS.
 
 Prueba `renderMarkdown` con:
 
-- Títulos, listas anidadas, tablas.
-- Bloques de código con comandos.
+- TÃ­tulos, listas anidadas, tablas.
+- Bloques de cÃ³digo con comandos.
 - Negritas, cursivas, enlaces.
 - Texto con backticks sueltos.
 
@@ -369,13 +369,14 @@ El `.bat` final:
 - [ ] `build.ps1` termina sin errores.
 - [ ] Parseo PowerShell: 0 errores.
 - [ ] JS renderizado: `node --check` OK.
-- [ ] `run-dev.ps1` ejecuta el menú.
+- [ ] `run-dev.ps1` ejecuta el menÃº.
 - [ ] El reporte se abre y navega.
 - [ ] Tema claro/oscuro funciona.
 - [ ] Privacidad ON/OFF funciona.
-- [ ] Búsqueda y “solo problemas” funcionan.
+- [ ] BÃºsqueda y â€œsolo problemasâ€ funcionan.
 - [ ] Copiar/exportar funciona.
-- [ ] Panel IA abre/cierra y “Copiar prompt” funciona.
+- [ ] Panel IA abre/cierra y â€œCopiar promptâ€ funciona.
 - [ ] No hay backticks ni `$1` corruptos en el HTML generado.
 - [ ] No hay API keys en `src/` ni en `dist/`.
-- [ ] Los módulos nuevos están registrados en config, main y build.
+- [ ] Los mÃ³dulos nuevos estÃ¡n registrados en config, main y build.
+

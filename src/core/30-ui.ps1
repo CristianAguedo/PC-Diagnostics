@@ -1,4 +1,4 @@
-    # ---------------------------
+﻿    # ---------------------------
     # UI de consola (colores + subpasos que se limpian)
     # ---------------------------
     $script:Ui = [pscustomobject]@{
@@ -11,6 +11,7 @@
         StepWatch      = $null
         StepStartTop   = 0
         Enabled        = $true
+        UseTui         = $false
     }
 
     function Initialize-Ui {
@@ -25,6 +26,7 @@
         } catch { $supports = $false }
         $script:Ui.SupportsCursor = $supports
         if (-not $supports) { $script:Ui.Width = 100 }
+        try { Enable-Tui } catch { $script:Ui.UseTui = $false }
     }
 
     function Get-UiWidth {
@@ -190,3 +192,4 @@
         Complete-Step -Status $status -Note $note
         return $result
     }
+

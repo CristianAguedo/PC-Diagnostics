@@ -7,7 +7,9 @@ $parts = @(
   'src\core\10-config.ps1',
   'src\core\20-utils.ps1',
   'src\core\30-ui.ps1',
+  'src\core\35-tui.ps1',
   'src\core\40-menu.ps1',
+  'src\core\41-menu-tui.ps1',
   'src\core\50-model.ps1',
   'src\core\60-init.ps1',
   'src\modules\01-system.ps1',
@@ -44,3 +46,4 @@ $final = $sb.ToString()
 $dist = Join-Path $root 'dist\PC_Diagnostics.bat'
 [System.IO.File]::WriteAllText($dist, $final, [System.Text.UTF8Encoding]::new($false))
 Write-Host "Built: $dist" -ForegroundColor Green
+

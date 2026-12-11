@@ -1,4 +1,4 @@
-    # ---------------------------
+﻿    # ---------------------------
     # Configuracion por defecto
     # ---------------------------
     $script:Config = [ordered]@{
@@ -14,6 +14,7 @@
         PingDelayMs   = 350
         EventHours    = 24
         Deep          = $true
+        UiMode        = 'Auto'  # Auto | Tui | Classic
         AiEnabled     = $true
         AiProvider    = 'gemini'
         AiModel       = 'gemini-3.5-flash-lite'
@@ -39,4 +40,3 @@
         [pscustomobject]@{ Id='events';      Name='Eventos criticos y reinicio pendiente'; Area='Estabilidad';  Enabled=$true;  Time='medio'  }
         [pscustomobject]@{ Id='persistence'; Name='Tareas programadas, shares y hosts';    Area='Seguridad';    Enabled=$true;  Time='medio'  }
     )
-

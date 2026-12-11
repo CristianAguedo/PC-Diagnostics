@@ -1,4 +1,4 @@
-    # ---------------------------
+﻿    # ---------------------------
     # Menu / configuracion previa
     # ---------------------------
     function Get-DefaultGatewayEarly {
@@ -72,6 +72,7 @@
         $disabled = @($script:Modules | Where-Object { -not $_.Enabled })
         Write-SectionTitle "Configuracion actual"
         Write-UiLine ("  Perfil          : {0}" -f $script:Config.ProfileName) White
+        Write-UiLine ("  Interfaz        : {0}" -f $script:Config.UiMode) Gray
         Write-UiLine ("  Modulos activos : {0} de {1}" -f $enabled.Count, $script:Modules.Count) White
         Write-UiLine ("  Salida HTML     : {0}" -f $(if ($script:Config.OpenHtml) { 'Si (abrir al final)' } else { 'Si (no abrir)' })) Gray
         Write-UiLine ("  Exportar JSON   : {0}" -f $(if ($script:Config.ExportJson) { 'Si' } else { 'No' })) Gray
@@ -93,7 +94,7 @@
         }
     }
 
-    function Show-ModulesMenu {
+    function Show-ModulesMenuClassic {
         while ($true) {
             Write-SectionTitle "Seleccion de modulos (toggle)"
             for ($i=0; $i -lt $script:Modules.Count; $i++) {
@@ -120,7 +121,7 @@
         }
     }
 
-    function Show-PingMenu {
+    function Show-PingMenuClassic {
         while ($true) {
             Write-SectionTitle "Configuracion de ping / estabilidad"
             Write-UiLine ("  1. Activar/Desactivar ping (actual: {0})" -f $(if($script:Config.PingEnabled){'ACTIVO'}else{'DESACTIVADO'})) White
@@ -163,7 +164,7 @@
         }
     }
 
-    function Show-AiMenu {
+    function Show-AiMenuClassic {
         while ($true) {
             Write-SectionTitle "Configuracion IA (Gemini)"
             Write-UiLine ("  1. IA habilitada en reporte (actual: {0})" -f $(if($script:Config.AiEnabled){'Si'}else{'No'})) White
@@ -201,7 +202,7 @@
         }
     }
 
-    function Show-OutputMenu {
+    function Show-OutputMenuClassic {
         while ($true) {
             Write-SectionTitle "Opciones de salida"
             Write-UiLine ("  1. Abrir HTML al finalizar (actual: {0})" -f $(if($script:Config.OpenHtml){'Si'}else{'No'})) White
@@ -225,7 +226,7 @@
         }
     }
 
-    function Show-MainMenu {
+    function Show-MainMenuClassic {
         $defaultGateway = Get-DefaultGatewayEarly
         $script:DefaultGateway = $defaultGateway
         $targets = @()
@@ -248,6 +249,7 @@
             Write-UiLine "  8. Configurar ping / estabilidad" White
             Write-UiLine "  9. Opciones de salida" White
             Write-UiLine " 10. Configurar IA (Gemini)" White
+            Write-UiLine (" 11. Interfaz: TUI / Clasica (actual: {0})" -f $script:Config.UiMode) White
             Write-UiLine "  0. Salir" DarkGray
             Write-UiLine ''
             $choice = Read-Host "  Selecciona una opcion [1]"
@@ -263,6 +265,7 @@
                 '8' { Show-PingMenu; continue }
                 '9' { Show-OutputMenu; continue }
                 '10' { Show-AiMenu; continue }
+                '11' { Show-UiModeMenuClassic; if ((Get-EffectiveUiMode) -eq 'Tui') { return '__SWITCH_UI__' }; continue }
                 '0' { return $false }
                 default { return $true }
             }
@@ -274,6 +277,40 @@
                     return $true
                 }
                 continue
+            }
+        }
+    }
+
+
+
+
+
+    function Show-UiModeMenuClassic {
+        while ($true) {
+            Write-SectionTitle "Interfaz de usuario"
+            $effective = Get-EffectiveUiMode
+            Write-UiLine ("  Modo configurado: {0}" -f $script:Config.UiMode) White
+            Write-UiLine ("  Modo efectivo   : {0}" -f $effective) Gray
+            Write-UiLine '' 
+            Write-UiLine "  1. Auto (TUI si es compatible, si no clasica)" White
+            Write-UiLine "  2. TUI (forzar interfaz TUI)" White
+            Write-UiLine "  3. Clasica (menu actual)" White
+            Write-UiLine "  0. Volver" DarkGray
+            $sel = Read-Host "  Opcion"
+            if ($null -eq $sel -or $sel.Trim() -eq '' -or $sel.Trim() -eq '0') { return }
+            switch ($sel.Trim()) {
+                '1' { Set-UiMode -Mode 'Auto'; Write-UiLine "  Modo: Auto" Green; return }
+                '2' {
+                    Set-UiMode -Mode 'Tui'
+                    if ((Get-EffectiveUiMode) -ne 'Tui') {
+                        Disable-Tui
+                        Write-UiLine "  La TUI no es compatible en esta consola. Se mantiene clasica." Yellow
+                    } else {
+                        Write-UiLine "  Modo: TUI" Green
+                    }
+                    return
+                }
+                '3' { Set-UiMode -Mode 'Classic'; Disable-Tui; Write-UiLine "  Modo: Clasica" Green; return }
             }
         }
     }

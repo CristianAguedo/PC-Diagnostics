@@ -88,3 +88,4 @@ $tokens = $null; $errors = $null
 ```
 
 Debe devolver `0`. Para validar el JavaScript renderizado y el Markdown, ver [docs/DESARROLLO.md](../docs/DESARROLLO.md#8-validaciones-recomendadas).
+
