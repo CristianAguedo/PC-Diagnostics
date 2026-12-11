@@ -38,7 +38,9 @@
         $selected = @($script:Modules | Where-Object { $_.Enabled })
         if ($selected.Count -eq 0) {
             Write-UiLine "No hay modulos seleccionados. Nada que hacer." Yellow
-            return 1
+            Write-UiLine "Vuelve al menu y activa al menos un modulo (opcion Modulos)." DarkGray
+            try { if ((Get-EffectiveUiMode) -eq 'Tui') { Invoke-TuiPause 'Presiona una tecla para volver al menu...' } else { Read-Host '  Presiona Enter para volver al menu' | Out-Null } } catch { Start-Sleep -Seconds 2 }
+            return 2
         }
 
         # Si el usuario desactivo el modulo de red, forzar ping off para coherencia
@@ -125,7 +127,7 @@
                 return $postResult
             } catch {
                 Disable-Tui
-                Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow
+                Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray
             }
         }
 
@@ -177,4 +179,6 @@
         try { [Console]::CursorVisible = $true } catch { }
         return 0
     }
+
+
 

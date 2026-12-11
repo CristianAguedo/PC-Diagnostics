@@ -89,6 +89,7 @@
         try {
             return [Console]::ReadKey($true)
         } catch {
+            $script:Tui.LastError = $_.Exception.Message
             return $null
         }
     }
@@ -133,7 +134,7 @@
             Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
 
             $key = Read-TuiKey
-            if ($null -eq $key) { return $null }
+            if ($null -eq $key) { throw "No se pudo leer tecla de consola: $($script:Tui.LastError)" }
             switch ($key.Key) {
                 'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $Items.Count - 1 } }
                 'DownArrow' { if ($selected -lt ($Items.Count - 1)) { $selected++ } else { $selected = 0 } }
@@ -178,3 +179,4 @@
         try { [Console]::CursorVisible = $false } catch { }
         return $v
     }
+

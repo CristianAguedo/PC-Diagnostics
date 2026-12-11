@@ -408,6 +408,7 @@ try {
         try {
             return [Console]::ReadKey($true)
         } catch {
+            $script:Tui.LastError = $_.Exception.Message
             return $null
         }
     }
@@ -452,7 +453,7 @@ try {
             Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
 
             $key = Read-TuiKey
-            if ($null -eq $key) { return $null }
+            if ($null -eq $key) { throw "No se pudo leer tecla de consola: $($script:Tui.LastError)" }
             switch ($key.Key) {
                 'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $Items.Count - 1 } }
                 'DownArrow' { if ($selected -lt ($Items.Count - 1)) { $selected++ } else { $selected = 0 } }
@@ -850,7 +851,7 @@ try {
             Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
 
             $key = Read-TuiKey
-            if ($null -eq $key) { return }
+            if ($null -eq $key) { throw "No se pudo leer tecla de consola: $($script:Tui.LastError)" }
             switch ($key.Key) {
                 'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $script:Modules.Count - 1 } }
                 'DownArrow' { if ($selected -lt ($script:Modules.Count - 1)) { $selected++ } else { $selected = 0 } }
@@ -1108,28 +1109,28 @@ try {
     # ---------------------------
     function Show-ModulesMenu {
         if ((Get-EffectiveUiMode) -eq 'Tui') {
-            try { return Show-ModulesMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow }
+            try { return Show-ModulesMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray }
         }
         return Show-ModulesMenuClassic
     }
 
     function Show-PingMenu {
         if ((Get-EffectiveUiMode) -eq 'Tui') {
-            try { return Show-PingMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow }
+            try { return Show-PingMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray }
         }
         return Show-PingMenuClassic
     }
 
     function Show-OutputMenu {
         if ((Get-EffectiveUiMode) -eq 'Tui') {
-            try { return Show-OutputMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow }
+            try { return Show-OutputMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray }
         }
         return Show-OutputMenuClassic
     }
 
     function Show-AiMenu {
         if ((Get-EffectiveUiMode) -eq 'Tui') {
-            try { return Show-AiMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow }
+            try { return Show-AiMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray }
         }
         return Show-AiMenuClassic
     }
@@ -1144,7 +1145,7 @@ try {
                     $r = Show-MainMenuTui
                 } catch {
                     Disable-Tui
-                    Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow
+                    Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray
                     $r = Show-MainMenuClassic
                 }
             } else {
@@ -3798,7 +3799,9 @@ try {
         $selected = @($script:Modules | Where-Object { $_.Enabled })
         if ($selected.Count -eq 0) {
             Write-UiLine "No hay modulos seleccionados. Nada que hacer." Yellow
-            return 1
+            Write-UiLine "Vuelve al menu y activa al menos un modulo (opcion Modulos)." DarkGray
+            try { if ((Get-EffectiveUiMode) -eq 'Tui') { Invoke-TuiPause 'Presiona una tecla para volver al menu...' } else { Read-Host '  Presiona Enter para volver al menu' | Out-Null } } catch { Start-Sleep -Seconds 2 }
+            return 2
         }
 
         # Si el usuario desactivo el modulo de red, forzar ping off para coherencia
@@ -3885,7 +3888,7 @@ try {
                 return $postResult
             } catch {
                 Disable-Tui
-                Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow
+                Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray
             }
         }
 

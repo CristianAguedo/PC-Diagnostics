@@ -35,7 +35,7 @@
             Write-TuiBorder -Width $width -Char '=' -Color ([ConsoleColor]::DarkCyan)
 
             $key = Read-TuiKey
-            if ($null -eq $key) { return }
+            if ($null -eq $key) { throw "No se pudo leer tecla de consola: $($script:Tui.LastError)" }
             switch ($key.Key) {
                 'UpArrow'   { if ($selected -gt 0) { $selected-- } else { $selected = $script:Modules.Count - 1 } }
                 'DownArrow' { if ($selected -lt ($script:Modules.Count - 1)) { $selected++ } else { $selected = 0 } }
@@ -293,28 +293,28 @@
     # ---------------------------
     function Show-ModulesMenu {
         if ((Get-EffectiveUiMode) -eq 'Tui') {
-            try { return Show-ModulesMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow }
+            try { return Show-ModulesMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray }
         }
         return Show-ModulesMenuClassic
     }
 
     function Show-PingMenu {
         if ((Get-EffectiveUiMode) -eq 'Tui') {
-            try { return Show-PingMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow }
+            try { return Show-PingMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray }
         }
         return Show-PingMenuClassic
     }
 
     function Show-OutputMenu {
         if ((Get-EffectiveUiMode) -eq 'Tui') {
-            try { return Show-OutputMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow }
+            try { return Show-OutputMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray }
         }
         return Show-OutputMenuClassic
     }
 
     function Show-AiMenu {
         if ((Get-EffectiveUiMode) -eq 'Tui') {
-            try { return Show-AiMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow }
+            try { return Show-AiMenuTui } catch { Disable-Tui; Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray }
         }
         return Show-AiMenuClassic
     }
@@ -329,7 +329,7 @@
                     $r = Show-MainMenuTui
                 } catch {
                     Disable-Tui
-                    Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow
+                    Write-UiLine "  TUI no disponible, usando menu clasico..." DarkYellow; Write-UiLine ("  Motivo: {0}" -f (Short-Text $_.Exception.Message 120)) DarkGray
                     $r = Show-MainMenuClassic
                 }
             } else {
@@ -339,4 +339,6 @@
             return $r
         }
     }
+
+
 
