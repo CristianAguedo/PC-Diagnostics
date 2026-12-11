@@ -1,68 +1,25 @@
-# Historial de cambios
+﻿# Changelog
 
-Registro de hitos relevantes del proyecto. No pretende ser un changelog exhaustivo lÃ­nea por lÃ­nea.
+## [2.1] - 2026-12-11
 
----
+### Agregado
+- Perfil Esencial (rápido, solo lo importante).
+- Módulo opcional deep (Diagnóstico profundo SFC/DISM) desactivado por defecto, con timeout.
+- Panel/lista en menú (TUI y clásico) de módulos que se incluirán/omitirán antes de ejecutar; marca [LENTO]/[variable].
+- Seguridad ampliada: Secure Boot, TPM, VBS/Credential Guard, HVCI/Memory Integrity, aviso BitLocker en volumen SO.
+- Red ampliada: perfil de red, proxy WinHTTP/usuario, test de resolución DNS.
+- Updates: estado servicio wuauserv y detección de actualizaciones pendientes (COM Windows Update API).
+- Almacenamiento: contadores SMART ampliados (errores no corregidos/escritura/desgaste) y eventos de disco/controlador (24h).
 
-## 2.0 â€” DocumentaciÃ³n y consolidaciÃ³n
+### Corregido
+- Bug que impedía iniciar el diagnóstico (comparación booleana con sentinel __SWITCH_UI__ en PowerShell).
+- TUI: soporte de click/rueda (best-effort) con fallback a teclado; fix de crash por overflow de wheel delta; fix de mouse al volver de submenú.
+- HTML: copyCmd() faltante (botones copiar/acciones).
+- Reporte: ocultar secciones/KPIs/nav de módulos omitidos; resumen compacto de omitidos.
 
-### DocumentaciÃ³n
+## [2.0] - 2026-12-10
 
-- README raÃ­z reescrito con propÃ³sito, beneficios, requisitos, inicio rÃ¡pido, estructura, flujo, score, privacidad y troubleshooting.
-- Nuevos documentos:
-  - `docs/MANUAL_USO.md`
-  - `docs/ARQUITECTURA.md`
-  - `docs/MODULOS.md` + `docs/modulos/*.md`
-  - `docs/CONFIGURACION.md`
-  - `docs/REPORTE_HTML.md`
-  - `docs/IA_GEMINI.md`
-  - `docs/SEGURIDAD_PRIVACIDAD.md`
-  - `docs/DESARROLLO.md`
-  - `docs/SOLUCION_PROBLEMAS.md`
-  - `docs/FAQ.md`
-  - `docs/CHANGELOG.md`
-- `src/README.md` actualizado para reflejar solo `dist/PC_Diagnostics.bat`.
-
-### IA
-
-- Modelo por defecto `gemini-3.5-flash-lite`.
-- Key manual por defecto; no se lee de `.env`.
-- OpciÃ³n de embeber la key solo en el HTML de una ejecuciÃ³n.
-- `maxOutputTokens: 4096`.
-
-### Reporte
-
-- Modal IA rediseÃ±ado: backdrop, dos columnas, respuesta amplia y botÃ³n **Ampliar respuesta**.
-- Render Markdown reescrito sin backticks literales ni `$1`/`$2`.
-- Soporte de listas anidadas, numeraciÃ³n con `start`, tablas, cÃ³digo, citas y enlaces.
-- CorrecciÃ³n de mojibake de chevrons (entidades/escapes Unicode).
-- Tema claro/oscuro, bÃºsqueda, filtro â€œsolo problemasâ€, copiar/exportar y scrollspy.
-
-### Build y ejecuciÃ³n
-
-- Fuente modular en `src/` y ensamblado con `build.ps1` en un Ãºnico `dist/PC_Diagnostics.bat`.
-- `run-dev.ps1` para ejecutar desde fuente.
-- El lanzador escribe el `.ps1` temporal con **UTF-8 BOM** para evitar mojibake en Windows PowerShell 5.1.
-- Eliminadas las copias en la raÃ­z (`PC_Diagnostics.bat`, `PC_Diagnostics-source.txt`) del build.
-
----
-
-## 1.x â€” Base funcional
-
-- 15 mÃ³dulos de diagnÃ³stico.
-- MenÃº interactivo con perfiles, ping, salida e IA.
-- Score de salud y alertas/recomendaciones.
-- Reporte HTML autocontenido.
-- ExportaciÃ³n JSON y Markdown.
-- Re-ejecuciÃ³n sin cerrar la ventana.
-- Enmascarado de seriales y claves.
-
----
-
-## CÃ³mo registrar cambios
-
-1. AÃ±ade una secciÃ³n con la versiÃ³n/fecha.
-2. Describe el cambio en tÃ©rminos de usuario y, si aplica, tÃ©cnicos.
-3. Actualiza la documentaciÃ³n afectada (`docs/`).
-4. Si cambia el comportamiento, actualiza el README y el manual.
-
+- Refactor modular (src/) + build a un solo .bat.
+- Menú clásico, perfiles, selección de módulos, export JSON/MD.
+- Reporte HTML interactivo.
+- Integración IA Gemini (key manual por defecto, sin leer .env automáticamente).
