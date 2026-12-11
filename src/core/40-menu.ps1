@@ -226,14 +226,21 @@
         }
     }
 
+    function Initialize-MenuDefaults {
+        if (-not $script:MenuDefaultsInitialized) {
+            $defaultGateway = Get-DefaultGatewayEarly
+            $script:DefaultGateway = $defaultGateway
+            $targets = @()
+            if ($defaultGateway) { $targets += $defaultGateway }
+            $targets += '1.1.1.1'
+            $script:Config.PingTargets = $targets
+            Set-Profile 'Completo'
+            $script:MenuDefaultsInitialized = $true
+        }
+    }
+
     function Show-MainMenuClassic {
-        $defaultGateway = Get-DefaultGatewayEarly
-        $script:DefaultGateway = $defaultGateway
-        $targets = @()
-        if ($defaultGateway) { $targets += $defaultGateway }
-        $targets += '1.1.1.1'
-        $script:Config.PingTargets = $targets
-        Set-Profile 'Completo'
+        Initialize-MenuDefaults
 
         while ($true) {
             Write-UiBanner
@@ -314,3 +321,4 @@
             }
         }
     }
+

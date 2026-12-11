@@ -732,14 +732,21 @@ try {
         }
     }
 
+    function Initialize-MenuDefaults {
+        if (-not $script:MenuDefaultsInitialized) {
+            $defaultGateway = Get-DefaultGatewayEarly
+            $script:DefaultGateway = $defaultGateway
+            $targets = @()
+            if ($defaultGateway) { $targets += $defaultGateway }
+            $targets += '1.1.1.1'
+            $script:Config.PingTargets = $targets
+            Set-Profile 'Completo'
+            $script:MenuDefaultsInitialized = $true
+        }
+    }
+
     function Show-MainMenuClassic {
-        $defaultGateway = Get-DefaultGatewayEarly
-        $script:DefaultGateway = $defaultGateway
-        $targets = @()
-        if ($defaultGateway) { $targets += $defaultGateway }
-        $targets += '1.1.1.1'
-        $script:Config.PingTargets = $targets
-        Set-Profile 'Completo'
+        Initialize-MenuDefaults
 
         while ($true) {
             Write-UiBanner
@@ -1144,6 +1151,7 @@ try {
     function Show-MainMenu {
         # Inicializar UI/TUI si aun no se hizo (Show-MainMenu se llama despues de Initialize-Ui en Invoke-Main, pero por seguridad)
         if (-not $script:Ui) { Initialize-Ui }
+        Initialize-MenuDefaults
         while ($true) {
             $mode = Get-EffectiveUiMode
             if ($mode -eq 'Tui') {
@@ -3804,9 +3812,18 @@ try {
         # Preparar lista de modulos activos
         $selected = @($script:Modules | Where-Object { $_.Enabled })
         if ($selected.Count -eq 0) {
-            Write-UiLine "No hay modulos seleccionados. Nada que hacer." Yellow
-            Write-UiLine "Vuelve al menu y activa al menos un modulo (opcion Modulos)." DarkGray
-            try { if ((Get-EffectiveUiMode) -eq 'Tui') { Invoke-TuiPause 'Presiona una tecla para volver al menu...' } else { Read-Host '  Presiona Enter para volver al menu' | Out-Null } } catch { Start-Sleep -Seconds 2 }
+            try { Clear-Host } catch { }
+            Write-UiLine ''
+            Write-UiLine '  =====================================================' Yellow
+            Write-UiLine '  NO HAY MODULOS SELECCIONADOS' Yellow
+            Write-UiLine '  =====================================================' Yellow
+            Write-UiLine ''
+            Write-UiLine '  Activa al menos un modulo antes de iniciar.' White
+            Write-UiLine '  - Opcion 2: Perfil Completo (reactiva todo)' Gray
+            Write-UiLine '  - Opcion 7: Personalizar modulos (A = activar todos)' Gray
+            Write-UiLine ''
+            try { [Console]::CursorVisible = $true } catch { }
+            try { Read-Host '  Presiona Enter para volver al menu' | Out-Null } catch { Start-Sleep -Seconds 2 }
             return 2
         }
 

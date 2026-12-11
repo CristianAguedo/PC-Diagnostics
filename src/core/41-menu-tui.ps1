@@ -322,6 +322,7 @@
     function Show-MainMenu {
         # Inicializar UI/TUI si aun no se hizo (Show-MainMenu se llama despues de Initialize-Ui en Invoke-Main, pero por seguridad)
         if (-not $script:Ui) { Initialize-Ui }
+        Initialize-MenuDefaults
         while ($true) {
             $mode = Get-EffectiveUiMode
             if ($mode -eq 'Tui') {
@@ -339,6 +340,7 @@
             return $r
         }
     }
+
 
 
 

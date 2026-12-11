@@ -37,9 +37,18 @@
         # Preparar lista de modulos activos
         $selected = @($script:Modules | Where-Object { $_.Enabled })
         if ($selected.Count -eq 0) {
-            Write-UiLine "No hay modulos seleccionados. Nada que hacer." Yellow
-            Write-UiLine "Vuelve al menu y activa al menos un modulo (opcion Modulos)." DarkGray
-            try { if ((Get-EffectiveUiMode) -eq 'Tui') { Invoke-TuiPause 'Presiona una tecla para volver al menu...' } else { Read-Host '  Presiona Enter para volver al menu' | Out-Null } } catch { Start-Sleep -Seconds 2 }
+            try { Clear-Host } catch { }
+            Write-UiLine ''
+            Write-UiLine '  =====================================================' Yellow
+            Write-UiLine '  NO HAY MODULOS SELECCIONADOS' Yellow
+            Write-UiLine '  =====================================================' Yellow
+            Write-UiLine ''
+            Write-UiLine '  Activa al menos un modulo antes de iniciar.' White
+            Write-UiLine '  - Opcion 2: Perfil Completo (reactiva todo)' Gray
+            Write-UiLine '  - Opcion 7: Personalizar modulos (A = activar todos)' Gray
+            Write-UiLine ''
+            try { [Console]::CursorVisible = $true } catch { }
+            try { Read-Host '  Presiona Enter para volver al menu' | Out-Null } catch { Start-Sleep -Seconds 2 }
             return 2
         }
 
@@ -179,6 +188,7 @@
         try { [Console]::CursorVisible = $true } catch { }
         return 0
     }
+
 
 
 
